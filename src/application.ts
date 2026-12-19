@@ -6,6 +6,7 @@ import { RouteResolver } from "@/app/common/RouteResolver";
 import { SessionHandler } from "@/app/common/Session";
 import { Logging } from "@/logs";
 import mcpRouter from "@/mcp/router";
+import oauthRouter from "@/mcp/oauth/router";
 import { AppMiddlewares } from "@/middlewares/app.middleware";
 import AppRoutes from "@/routes/web";
 import { getSocketIo } from "@/utils/services/sockets/Sockets";
@@ -63,6 +64,11 @@ class AppServer {
 					"http://localhost:9550",
 					"http://localhost:3000",
 					"http://127.0.0.1:3000",
+					// extra origins, comma separated: CORS_ORIGINS=https://a.com,https://b.com
+					...(process.env.CORS_ORIGINS ?? "")
+						.split(",")
+						.map((o) => o.trim().replace(/\/$/, ""))
+						.filter(Boolean),
 				],
 				optionsSuccessStatus: 200,
 				methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
@@ -146,6 +152,7 @@ class AppServer {
 	private RegisterRoutes(): void {
 		Logging.dev("Registering Routes");
 		// Registered ahead of AppRoutes, whose final "*" route rejects unknown paths.
+		AppServer.App.use(oauthRouter);
 		AppServer.App.use("/mcp", mcpRouter);
 		AppServer.App.use(AppRoutes);
 		RouteResolver.Mapper(AppServer.App, { listEndpoints: true });

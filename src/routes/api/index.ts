@@ -79,6 +79,11 @@ router.post("/push/subscribe", ImapController.pushSubscribe);
 router.post("/push/unsubscribe", ImapController.pushUnsubscribe);
 router.post("/push/test", ImapController.pushTest);
 
+// ── MCP access tokens (JWT login required; a token cannot create tokens) ──
+router.post("/mcp-tokens", ImapController.mcpTokenCreate);
+router.get("/mcp-tokens", ImapController.mcpTokenList);
+router.delete("/mcp-tokens/:id", ImapController.mcpTokenRevoke);
+
 // ── Automatic Replies / Vacation Responder (RFC 3834 / RFC 5230) ──
 router.get("/automatic-replies", ImapController.getAutomaticReplies);
 router.post("/automatic-replies", ImapController.updateAutomaticReplies);

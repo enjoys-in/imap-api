@@ -8,6 +8,7 @@ import { imapEmailService } from "../services/ImapEmailService";
 import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
 import { imapStreamService } from "../services/ImapStreamService";
+import { mcpTokenApiService } from "../services/McpTokenService";
 import { pushApiService } from "../services/PushApiService";
 import { vacationSenderService } from "../services/VacationSenderService";
 
@@ -181,6 +182,20 @@ class ImapController {
 
 	async pushTest(req: Request, res: Response) {
 		return pushApiService.test(req, res);
+	}
+
+	// ── MCP access tokens ──
+
+	async mcpTokenCreate(req: Request, res: Response) {
+		return mcpTokenApiService.create(req, res);
+	}
+
+	async mcpTokenList(req: Request, res: Response) {
+		return mcpTokenApiService.list(req, res);
+	}
+
+	async mcpTokenRevoke(req: Request, res: Response) {
+		return mcpTokenApiService.revoke(req, res);
 	}
 
 	// ── Diagnostics & Capabilities ──

@@ -19,7 +19,9 @@ export interface HandlerOutput {
 }
 
 /** Drops undefined values so handlers see missing keys, as they do over HTTP. */
-function compact(values: Record<string, unknown> = {}): Record<string, unknown> {
+function compact(
+	values: Record<string, unknown> = {},
+): Record<string, unknown> {
 	return Object.fromEntries(
 		Object.entries(values).filter(([, value]) => value !== undefined),
 	);
@@ -105,4 +107,17 @@ export function invokeHandler(
 				});
 			});
 	});
+}
+
+/** Like invokeHandler, but returns the result or throws the handler's error message. */
+export async function invokeForResult(
+	handler: ExpressHandler,
+	user: IUser,
+	input: HandlerInput = {},
+): Promise<unknown> {
+	const output = await invokeHandler(handler, user, input);
+	if (!output.success) {
+		throw new Error(output.message || "Request failed");
+	}
+	return output.result;
 }

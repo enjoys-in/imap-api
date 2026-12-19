@@ -7,6 +7,17 @@ import type { NextFunction, Request, Response } from "express";
 import type { Server } from "socket.io";
 
 const sigHeaderName = "X-Signature";
+
+/**
+ * Paths that carry their own authentication and are called by third-party AI
+ * clients (Claude, ChatGPT, Cursor) that cannot add a custom api_key header:
+ * the MCP endpoint (bearer token) and the OAuth sign-in and discovery routes.
+ */
+const API_KEY_EXEMPT = [
+	/^\/mcp\/?$/,
+	/^\/oauth\/(authorize|token|register)\/?$/,
+	/^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/mcp)?\/?$/,
+];
 export class AppMiddlewares {
 	/**
 	 * Attaches a Socket.IO server instance to the request object.
@@ -33,6 +44,9 @@ export class AppMiddlewares {
 	public static isApiProtected() {
 		Logging.dev("API Route are Protected");
 		return (req: Request, res: Response, next: NextFunction) => {
+			if (API_KEY_EXEMPT.some((pattern) => pattern.test(req.path))) {
+				return next();
+			}
 			const headers = req.headers;
 			const apiKey = headers.api_key || undefined;
 			if (typeof apiKey === "undefined") {

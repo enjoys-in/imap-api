@@ -6,7 +6,10 @@ import {
 	ImapUsersEmailConnectionEntity,
 	MailboxEntity,
 	MailboxQuotaEntity,
+	McpTokenEntity,
 	MessageEntity,
+	OAuthClientEntity,
+	OAuthGrantEntity,
 	PushSubscriptionEntity,
 } from "@/factory/entities";
 
@@ -52,7 +55,10 @@ export const AppDataSource = new DataSource({
 		ImapUsersEmailConnectionEntity,
 		MailboxEntity,
 		MailboxQuotaEntity,
+		McpTokenEntity,
 		MessageEntity,
+		OAuthClientEntity,
+		OAuthGrantEntity,
 		PushSubscriptionEntity,
 		"build/factory/entities/**/*.entity.js",
 	],

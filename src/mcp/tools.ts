@@ -4,6 +4,7 @@ import { imapEmailService } from "@/handlers/services/ImapEmailService";
 import { imapMailboxService } from "@/handlers/services/ImapMailboxService";
 import { imapSendService } from "@/handlers/services/ImapSendService";
 import { z } from "zod";
+import { MCP_CONFIG } from "./config";
 import type { ExpressHandler, HandlerInput } from "./invoke";
 
 /**
@@ -11,7 +12,9 @@ import type { ExpressHandler, HandlerInput } from "./invoke";
  * `request` maps the validated tool arguments onto the query/body/params
  * the handler already reads, so the handler itself stays untouched.
  */
-export interface McpToolDefinition<Shape extends z.ZodRawShape = z.ZodRawShape> {
+export interface McpToolDefinition<
+	Shape extends z.ZodRawShape = z.ZodRawShape,
+> {
 	name: string;
 	title: string;
 	description: string;
@@ -22,6 +25,8 @@ export interface McpToolDefinition<Shape extends z.ZodRawShape = z.ZodRawShape> 
 	destructive?: boolean;
 	/** True when the tool reaches outside the mailbox (e.g. sends mail). */
 	openWorld?: boolean;
+	/** Caps how often one user can call this tool, on top of the request limit. */
+	limit?: { points: number; durationSeconds: number };
 }
 
 function defineTool<Shape extends z.ZodRawShape>(
@@ -35,7 +40,9 @@ const folder = z
 	.describe(
 		"Folder name, path or id, e.g. INBOX or Sent. Use list_mailboxes to see what exists.",
 	);
-const optionalFolder = folder.optional().describe("Folder name, path or id. Defaults to INBOX.");
+const optionalFolder = folder
+	.optional()
+	.describe("Folder name, path or id. Defaults to INBOX.");
 const uids = z
 	.array(z.number().int().positive())
 	.min(1)
@@ -74,7 +81,10 @@ export const mcpTools: McpToolDefinition[] = [
 		description: "Returns the mailbox storage quota and usage.",
 		input: {
 			folder: optionalFolder,
-			sync: z.boolean().optional().describe("Ask the IMAP server instead of the cache."),
+			sync: z
+				.boolean()
+				.optional()
+				.describe("Ask the IMAP server instead of the cache."),
 		},
 		handler: (req, res) => imapMailboxService.getQuota(req, res),
 		request: ({ folder, sync }) => ({ query: { folder, sync } }),
@@ -125,7 +135,8 @@ export const mcpTools: McpToolDefinition[] = [
 	defineTool({
 		name: "get_email_headers",
 		title: "Get email headers",
-		description: "Returns the raw headers of one message, optionally only some.",
+		description:
+			"Returns the raw headers of one message, optionally only some.",
 		input: {
 			folder: optionalFolder,
 			uid: z.number().int().positive().describe("Message UID."),
@@ -146,9 +157,18 @@ export const mcpTools: McpToolDefinition[] = [
 		description:
 			"Searches one folder. Supports operators: from:, to:, subject:, body:, has:attachment, file:, is:unread, is:flagged, since:, before: — or plain words.",
 		input: {
-			query: z.string().min(1).describe("Search text, e.g. 'from:alice is:unread invoice'."),
+			query: z
+				.string()
+				.min(1)
+				.describe("Search text, e.g. 'from:alice is:unread invoice'."),
 			folder: optionalFolder,
-			limit: z.number().int().min(1).max(200).optional().describe("Max results, default 50."),
+			limit: z
+				.number()
+				.int()
+				.min(1)
+				.max(200)
+				.optional()
+				.describe("Max results, default 50."),
 		},
 		handler: (req, res) => imapEmailService.searchEmails(req, res),
 		request: ({ query, folder, limit }) => ({ body: { query, folder, limit } }),
@@ -174,6 +194,7 @@ export const mcpTools: McpToolDefinition[] = [
 		handler: (req, res) => imapSendService.sendEmail(req, res),
 		request: (args) => ({ body: args }),
 		openWorld: true,
+		limit: { points: MCP_CONFIG.sendsPerHour, durationSeconds: 3600 },
 	}),
 	defineTool({
 		name: "set_email_flags",
@@ -241,7 +262,11 @@ export const mcpTools: McpToolDefinition[] = [
 		input: {
 			isEnabled: z.boolean().optional(),
 			onlyDuringPeriod: z.boolean().optional(),
-			startTime: z.string().nullable().optional().describe("ISO 8601 date-time."),
+			startTime: z
+				.string()
+				.nullable()
+				.optional()
+				.describe("ISO 8601 date-time."),
 			endTime: z.string().nullable().optional().describe("ISO 8601 date-time."),
 			timeZone: z.string().optional().describe("IANA zone, e.g. Asia/Kolkata."),
 			onlyContacts: z.boolean().optional(),

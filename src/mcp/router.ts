@@ -1,6 +1,6 @@
-import { JwtAuth } from "@/middlewares/auth.Middleware";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { type Request, type Response, Router } from "express";
+import { mcpAuth, mcpRateLimit } from "./auth";
 import { createMcpServer } from "./server";
 
 const router = Router();
@@ -8,9 +8,10 @@ const router = Router();
 /**
  * MCP over Streamable HTTP, stateless: every POST builds its own server for
  * the caller in `req.user`, so there is no session to hijack or to leak.
- * Authentication is the same JWT the REST API takes (Authorization: Bearer …).
+ * Authentication is an MCP access token or the REST API's login JWT, both sent as
+ * `Authorization: Bearer …`; see auth.ts.
  */
-router.post("/", JwtAuth.validateUser, async (req: Request, res: Response) => {
+router.post("/", mcpAuth, mcpRateLimit, async (req: Request, res: Response) => {
 	const server = createMcpServer(req.user ?? {});
 	const transport = new StreamableHTTPServerTransport({
 		sessionIdGenerator: undefined,
@@ -40,11 +41,14 @@ router.post("/", JwtAuth.validateUser, async (req: Request, res: Response) => {
 
 // Stateless server: no standalone SSE stream and no session to terminate.
 const notSupported = (_req: Request, res: Response) => {
-	res.status(405).set("Allow", "POST").json({
-		jsonrpc: "2.0",
-		error: { code: -32000, message: "Method not allowed. Use POST." },
-		id: null,
-	});
+	res
+		.status(405)
+		.set("Allow", "POST")
+		.json({
+			jsonrpc: "2.0",
+			error: { code: -32000, message: "Method not allowed. Use POST." },
+			id: null,
+		});
 };
 router.get("/", notSupported);
 router.delete("/", notSupported);

@@ -24,7 +24,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
 	"How to work with it:",
 	"- Call list_mailboxes first to learn the exact folder names. Pass those names as `folder`; INBOX is the default.",
 	"- Use list_emails, list_unseen_emails or search_emails to find messages, then get_email_body with the `uid` to read one. A uid only means something together with its folder.",
-	"- Prefer search_emails for questions like \"find the invoice from Alice\". It understands from:, to:, subject:, has:attachment, is:unread, since: and before:.",
+	'- Prefer search_emails for questions like "find the invoice from Alice". It understands from:, to:, subject:, has:attachment, is:unread, since: and before:.',
 	"",
 	"Safety:",
 	"- send_email delivers real mail and cannot be undone. Confirm the recipients and content with the user before calling it.",
