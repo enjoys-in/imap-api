@@ -39,12 +39,15 @@ export class ImapSendService {
 
 			let smtpPass = isUser.smtp_password;
 			try {
-				smtpPass = securityService
+				// The entity already decrypts on load, so this is usually plaintext.
+				// Decrypting plaintext can return "" instead of throwing; keep the raw value then.
+				const decrypted = securityService
 					.EncryptDecryptData(
 						isUser.smtp_password,
 						__CONFIG__.SECRETS.APP_SECRET,
 					)
 					.DecryptFromString();
+				if (decrypted) smtpPass = decrypted;
 			} catch {
 				// use raw password if decryption fails
 			}
