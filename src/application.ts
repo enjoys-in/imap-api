@@ -5,6 +5,7 @@ import { Interceptor } from "@/app/common/Interceptors";
 import { RouteResolver } from "@/app/common/RouteResolver";
 import { SessionHandler } from "@/app/common/Session";
 import { Logging } from "@/logs";
+import mcpRouter from "@/mcp/router";
 import { AppMiddlewares } from "@/middlewares/app.middleware";
 import AppRoutes from "@/routes/web";
 import { getSocketIo } from "@/utils/services/sockets/Sockets";
@@ -144,6 +145,8 @@ class AppServer {
 	 */
 	private RegisterRoutes(): void {
 		Logging.dev("Registering Routes");
+		// Registered ahead of AppRoutes, whose final "*" route rejects unknown paths.
+		AppServer.App.use("/mcp", mcpRouter);
 		AppServer.App.use(AppRoutes);
 		RouteResolver.Mapper(AppServer.App, { listEndpoints: true });
 	}
