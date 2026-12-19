@@ -181,12 +181,12 @@ export class ImapAuthService {
       const imapPass = safeDecryptPassword(req.body.imap_password);
       const smtpPass = safeDecryptPassword(pass);
 
-      const config: ImapRequestBody = {
+      const config: ImapRequestBody = imapBaseService.withSmtpDefaults({
         ...req.body,
         imap_password: imapPass,
         smtp_password: smtpPass,
         smtp_username: user || req.body.imap_username,
-      };
+      });
 
       // Evict any existing instance so new credentials take effect immediately
       ImapFactory.removeInstance(config.imap_username);
@@ -311,12 +311,12 @@ export class ImapAuthService {
       const imapPass = safeDecryptPassword(req.body.imap_password);
       const smtpPass = safeDecryptPassword(pass);
 
-      const config: ImapRequestBody = {
+      const config: ImapRequestBody = imapBaseService.withSmtpDefaults({
         ...req.body,
         imap_password: imapPass,
         smtp_username: user || req.body.imap_username,
         smtp_password: smtpPass,
-      };
+      });
 
       if (!config.imap_host || !config.imap_username || !config.imap_password) {
         sendLog(

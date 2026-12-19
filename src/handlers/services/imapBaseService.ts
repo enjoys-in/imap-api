@@ -45,6 +45,23 @@ class ImapBaseService {
 		};
 	}
 
+	/**
+	 * The email_connections SMTP columns are NOT NULL, but clients may omit the
+	 * SMTP block (e.g. skipSMTP=1). Fill the gaps from the IMAP settings so the
+	 * account can still be provisioned.
+	 */
+	withSmtpDefaults<T extends Partial<ImapRequestBody>>(config: T): T {
+		const smtp_secure = config.smtp_secure ?? false;
+		return {
+			...config,
+			smtp_host: config.smtp_host || config.imap_host,
+			smtp_port: Number(config.smtp_port) || (smtp_secure ? 465 : 587),
+			smtp_secure,
+			smtp_username: config.smtp_username || config.imap_username,
+			smtp_password: config.smtp_password || config.imap_password,
+		};
+	}
+
 	async loginUser(config: ImapRequestBody, mid?: number | string) {
 		try {
 			const imap = ImapFactory.getOrCreate(config.imap_username, config, mid);
