@@ -1,3 +1,16 @@
+/**
+ * A secret from the environment. There are no built-in defaults: a missing (or too short) value stops the
+ * process at startup with the variable's name.
+ */
+function requiredSecret(name: string, bytes?: { exact?: number; min?: number }): string {
+	const value = process.env[name] ?? "";
+	const len = Buffer.byteLength(value, "utf8");
+	if (!value) throw new Error(`${name} must be set in the environment (there is no default)`);
+	if (bytes?.exact !== undefined && len !== bytes.exact) throw new Error(`${name} must be exactly ${bytes.exact} bytes, got ${len}`);
+	if (bytes?.min !== undefined && len < bytes.min) throw new Error(`${name} must be at least ${bytes.min} bytes, got ${len}`);
+	return value;
+}
+
 const APP_ENV = process.env.APP_ENV || "DEV";
 const APP_PORT = Number(process.env.APP_PORT) || 7654;
 const APP_DOMAIN = process.env.APP_DOMAIN || "localhost";
@@ -17,8 +30,10 @@ const __config = {
 	},
 	SECRETS: {
 		SALT: process.env.SALT || "",
-		JWT_SECRET_TOKEN: process.env.JWT_SECRET_TOKEN || "default_jwt_secret",
-		APP_SECRET: process.env.APP_SECRET || "",
+		JWT_SECRET_TOKEN: requiredSecret("JWT_SECRET_TOKEN"),
+		APP_SECRET: requiredSecret("APP_SECRET"),
+		/** AES key for Security (aes-256-cbc uses 32 bytes). */
+		ENCRYPTION_KEY: requiredSecret("ENCRYPTION_KEY"),
 		COOKIE_SECRET: process.env.COOKIE_SECRET || "",
 		SESSION_SECRET: process.env.SESSION_SECRET || "",
 	},
@@ -38,6 +53,12 @@ const __config = {
 		SMTP_HOST_USER: process.env.SMTP_HOST_USER || "",
 		SMTP_HOST_PASS: process.env.SMTP_HOST_PASS || "",
 		SMTP_SENDER_NAME: process.env.SMTP_SENDER_NAME || "",
+	},
+	/** Web push keypair: `npx web-push generate-vapid-keys`. Unset = web push is off. */
+	VAPID: {
+		PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY || "",
+		PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || "",
+		SUBJECT: process.env.VAPID_SUBJECT || "",
 	},
 	CACHE: {
 		CACHE_ENGINE: (process.env.CACHE_ENGINE || "memory").toLowerCase(),

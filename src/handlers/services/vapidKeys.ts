@@ -1,11 +1,17 @@
+import { __CONFIG__ } from "@/app/config";
+
 export interface VapidConfig {
 	publicKey: string;
 	privateKey: string;
 	subject: string;
 }
 
+/**
+ * The web push keypair, from VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT (generate with
+ * `npx web-push generate-vapid-keys`; the subject is a mailto: or https: URL). Empty values turn web push off.
+ */
 export const VAPID: VapidConfig = {
-	publicKey: "BCAaUswzf6dz9VMT4dH9bjQrvRAS-ohNpuZYeFuSlbDa6bX6uo6tUEPyIyy9OLCz7210vcLbqEvCg56VXP3vA9A",
-	privateKey: "sGWbxYf9hrqzmrz0Z6-b1gT-82cVuI-GVtbPTnYtYjE",
-	subject: "https://airsend.in",
+	publicKey: __CONFIG__.VAPID.PUBLIC_KEY,
+	privateKey: __CONFIG__.VAPID.PRIVATE_KEY,
+	subject: __CONFIG__.VAPID.SUBJECT,
 };

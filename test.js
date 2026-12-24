@@ -1,12 +1,16 @@
+// Manual IMAP check: IMAP_TEST_HOST=… IMAP_TEST_USER=… IMAP_TEST_PASS=… node test.js
 const { ImapFlow } = require("imapflow");
+for (const name of ["IMAP_TEST_HOST", "IMAP_TEST_USER", "IMAP_TEST_PASS"]) {
+	if (!process.env[name]) throw new Error(`${name} must be set`);
+}
 const client = new ImapFlow({
-	host: "mail.enjoys.in",
-	port: 993,
+	host: process.env.IMAP_TEST_HOST,
+	port: Number(process.env.IMAP_TEST_PORT) || 993,
 	logger: true,
 	secure: true,
 	auth: {
-		user: "mullayam06@airsend.in",
-		pass: "0b9354201b45848a",
+		user: process.env.IMAP_TEST_USER,
+		pass: process.env.IMAP_TEST_PASS,
 	},
 });
 

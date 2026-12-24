@@ -18,6 +18,10 @@ type ENV = {
 	SALT: string;
 	APP_SECRET: string;
 	JWT_SECRET_TOKEN: string;
+	ENCRYPTION_KEY: string;
+	VAPID_PUBLIC_KEY: string;
+	VAPID_PRIVATE_KEY: string;
+	VAPID_SUBJECT: string;
 	COOKIE_SECRET: string;
 	SESSION_SECRET: string;
 	MAIL_TEMPLATE_PATH: string;

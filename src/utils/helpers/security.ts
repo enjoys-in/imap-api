@@ -4,8 +4,8 @@ import CryptoJS from "crypto-js";
 import type { RoutingMethods } from "../interfaces/routes.interface";
 const ALGORITHM = "aes-256-cbc";
 const ENCODING = "hex";
-const ENCRYPTION_KEY: string =
-	process.env.ENCRYPTION_KEY || "enjoys_encrption_key!@#%^&*()_NJ";
+// From the environment only; config fails at startup when it is missing.
+const ENCRYPTION_KEY: string = __CONFIG__.SECRETS.ENCRYPTION_KEY;
 const IV_LENGTH = 16;
 
 /**
