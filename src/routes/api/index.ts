@@ -61,6 +61,15 @@ router.post("/refresh-capabilities", ImapController.refreshCapabilities);
 // ── RESTful Aliases & Modern Spec Endpoints ──
 router.get("/me", ImapController.userProfile);
 router.get("/accounts", ImapController.listAccounts);
+// Adding an account signs in to it, exactly like /validate.
+router.post("/accounts", ImapController.validateNewUser);
+router.post("/accounts/test", ImapController.testAccount);
+router.patch("/accounts/:id", ImapController.updateAccount);
+router.delete("/accounts/:id", ImapController.deleteAccount);
+// ── Per-account settings (general, mail, rules) ──
+router.get("/settings/:section", ImapController.getSettings);
+router.patch("/settings/:section", ImapController.updateSettings);
+router.put("/settings/:section", ImapController.updateSettings);
 router.get("/mailboxes", ImapController.loadMailboxes);
 router.get("/folders", ImapController.loadMailboxes);
 router.post("/folders/:id/empty", ImapController.emptyFolder);

@@ -11,6 +11,7 @@ import {
 	OAuthClientEntity,
 	OAuthGrantEntity,
 	PushSubscriptionEntity,
+	UserSettingsEntity,
 } from "@/factory/entities";
 
 // Patch TypeORM PostgresQueryRunner to sequence concurrent queries on the same connection,
@@ -60,6 +61,7 @@ export const AppDataSource = new DataSource({
 		OAuthClientEntity,
 		OAuthGrantEntity,
 		PushSubscriptionEntity,
+		UserSettingsEntity,
 		"build/factory/entities/**/*.entity.js",
 	],
 	subscribers: [],

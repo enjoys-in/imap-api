@@ -7,3 +7,4 @@ export * from "./oauth_grant.entity";
 export * from "./message.entity";
 export * from "./push_subscription.entity";
 export * from "./quota.entity";
+export * from "./user_settings.entity";

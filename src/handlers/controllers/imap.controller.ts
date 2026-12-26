@@ -2,6 +2,7 @@ import { PublicRoute } from "@/utils/decorators";
 import type { ImapRequestBody } from "@/utils/interfaces/imap.interface";
 import type { Request, Response } from "express";
 import { sendError, sendSuccess } from "../helpers/response.helper";
+import { imapAccountService } from "../services/ImapAccountService";
 import { imapAuthService } from "../services/ImapAuthService";
 import { imapDiagnosticsService } from "../services/ImapDiagnosticsService";
 import { imapDraftService } from "../services/ImapDraftService";
@@ -12,6 +13,7 @@ import { imapStreamService } from "../services/ImapStreamService";
 import { imapThreadService } from "../services/ImapThreadService";
 import { mcpTokenApiService } from "../services/McpTokenService";
 import { pushApiService } from "../services/PushApiService";
+import { userSettingsService } from "../services/UserSettingsService";
 import { vacationSenderService } from "../services/VacationSenderService";
 
 /**
@@ -64,6 +66,28 @@ class ImapController {
 
 	async listAccounts(req: Request, res: Response) {
 		return imapAuthService.listAccounts(req, res);
+	}
+
+	async testAccount(req: Request, res: Response) {
+		return imapAccountService.test(req, res);
+	}
+
+	async updateAccount(req: Request, res: Response) {
+		return imapAccountService.update(req, res);
+	}
+
+	async deleteAccount(req: Request, res: Response) {
+		return imapAccountService.remove(req, res);
+	}
+
+	// ── Per-account web app settings ──
+
+	async getSettings(req: Request, res: Response) {
+		return userSettingsService.get(req, res);
+	}
+
+	async updateSettings(req: Request, res: Response) {
+		return userSettingsService.update(req, res);
 	}
 
 	// ── Mailbox & Folders ──
