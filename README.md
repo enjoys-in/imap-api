@@ -69,6 +69,20 @@ message to use the provider button instead.
   `send-email` with `draftUid` removes the draft once the mail is sent.
 - **Sorting.** `GET /emails` and `search-emails` take `sort=date|arrival|from|subject|size|to`
   and `order=asc|desc`, using server-side `SORT` (RFC 5256) when available.
+- **Replies.** `send-email` with `replyTo: { folder, uid, kind? }` (`kind`
+  `reply` or `forward`) lets the server read the original's Message-ID and
+  References, so the reply threads correctly, and flags the original
+  `\Answered` or `$Forwarded`. Email listings include `in_reply_to` and
+  `references`, so clients can group conversations themselves.
+- **Accounts.** `POST /accounts/test` checks IMAP/SMTP settings without saving
+  (`skipSmtp: true` for IMAP only); `PATCH /accounts/:id` changes the display
+  name, SMTP settings or stored IMAP password (checked against the server
+  first); `DELETE /accounts/:id` removes the account and everything stored for
+  it, not the mailbox itself. `POST /accounts` signs in to another account,
+  like `/validate`.
+- **Settings.** `GET/PATCH/PUT /settings/general|mail` keep web app settings
+  per account (unknown keys are rejected); `GET/PUT /settings/rules` stores the
+  mail rules list.
 - **Account setup** only connects to public mail servers on standard ports
   unless `MAIL_HOST_POLICY` / `MAIL_ALLOWED_PORTS` say otherwise.
 - **Credentials** are stored with AES-256-GCM under `ENCRYPTION_KEY`; older
@@ -84,7 +98,8 @@ bun run build
 npx typeorm migration:run -d build/app/config/Datasource.js
 ```
 
-It adds the mail OAuth columns, makes `email_connections.imap_username` unique
+The migrations add the mail OAuth columns, threading headers on stored
+messages, the `user_settings` table, makes `email_connections.imap_username` unique
 ignoring case (it stops and lists any logins that differ only by case, so you
 can merge them first), widens `mailboxes.uid_next` to bigint, adds
 `mailboxes.synced_modseq` and `oauth_grants.redirect_uri_explicit`, and makes
