@@ -24,7 +24,7 @@ export class UserSettingsEntity {
 	@JoinColumn({ name: "connection_id" })
 	connection!: ImapUsersEmailConnectionEntity;
 
-	/** "general", "mail" or "rules". */
+	/** "general", "mail", the filter sections ("rules", "junk", "screener", "muted") or "filter_state". */
 	@Column({ type: "varchar", length: 32 })
 	section!: string;
 

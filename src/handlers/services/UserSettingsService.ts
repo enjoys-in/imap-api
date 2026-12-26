@@ -3,6 +3,8 @@ import { InjectRepository } from "@/factory/typeorm";
 import type { Request, Response } from "express";
 import { requireIdentity } from "../helpers/mailbox.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
+import { isFilterSection } from "./mailFilters/FilterSettingsStore";
+import { filterSettingsService } from "./mailFilters/FilterSettingsService";
 
 /**
  * Web app settings kept per account so they follow the user across devices.
@@ -47,16 +49,6 @@ const DEFAULTS: Record<"general" | "mail", Record<string, unknown>> = {
 	},
 };
 
-const MAX_RULES = 200;
-
-interface MailRule {
-	id: string;
-	name: string;
-	enabled: boolean;
-	condition: string;
-	action: string;
-}
-
 function cleanSection(shape: Shape, input: unknown): Record<string, unknown> {
 	const clean: Record<string, unknown> = {};
 	if (!input || typeof input !== "object") return clean;
@@ -87,33 +79,6 @@ function cleanSection(shape: Shape, input: unknown): Record<string, unknown> {
 	return clean;
 }
 
-function cleanRules(input: unknown): MailRule[] {
-	const list = Array.isArray(input)
-		? input
-		: Array.isArray((input as { rules?: unknown })?.rules)
-			? (input as { rules: unknown[] }).rules
-			: null;
-	if (!list) throw new Error("rules must be a list");
-	if (list.length > MAX_RULES) throw new Error(`At most ${MAX_RULES} rules`);
-	return list.map((item, index) => {
-		const rule = (item ?? {}) as Record<string, unknown>;
-		const text = (key: string, max: number) => {
-			const value = rule[key];
-			if (typeof value !== "string" || value.length > max) {
-				throw new Error(`Rule ${index + 1}: "${key}" must be text up to ${max} characters`);
-			}
-			return value;
-		};
-		return {
-			id: text("id", 100),
-			name: text("name", 200),
-			enabled: rule.enabled !== false,
-			condition: text("condition", 4000),
-			action: text("action", 4000),
-		};
-	});
-}
-
 export class UserSettingsService {
 	private get repo() {
 		return InjectRepository(UserSettingsEntity);
@@ -142,9 +107,9 @@ export class UserSettingsService {
 		try {
 			const { connectionId } = requireIdentity(req);
 			const section = String(req.params?.section ?? "");
-			if (section === "rules") {
-				const stored = await this.read(connectionId, "rules");
-				return sendSuccess(res, Array.isArray(stored) ? stored : []);
+			// rules, junk, screener, muted and the combined "filters" view.
+			if (isFilterSection(section) || section === "filters") {
+				return filterSettingsService.get(req, res, section);
 			}
 			if (section !== "general" && section !== "mail") {
 				return sendError(res, "Unknown settings section", undefined, 404);
@@ -161,10 +126,8 @@ export class UserSettingsService {
 		try {
 			const { connectionId } = requireIdentity(req);
 			const section = String(req.params?.section ?? "");
-			if (section === "rules") {
-				const rules = cleanRules(req.body);
-				await this.write(connectionId, "rules", rules);
-				return sendSuccess(res, rules, "Rules saved");
+			if (isFilterSection(section)) {
+				return filterSettingsService.update(req, res, section);
 			}
 			if (section !== "general" && section !== "mail") {
 				return sendError(res, "Unknown settings section", undefined, 404);
