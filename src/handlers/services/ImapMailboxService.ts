@@ -303,13 +303,33 @@ export class ImapMailboxService {
 			const body = req.body as {
 				mailbox: string;
 				targetMailbox: string | undefined;
+				parent?: string;
+				name?: string;
+			};
+			const childPath = async (parent: string, name: string) => {
+				const rows = await mailboxStorageService.getMailboxes(Number(userMid));
+				const row = rows.find((entry) => entry.path === parent);
+				return `${parent}${row?.delimiter || "/"}${name}`;
+			};
+			const renamedPath = async (path: string, name: string) => {
+				const rows = await mailboxStorageService.getMailboxes(Number(userMid));
+				const delimiter =
+					rows.find((entry) => entry.path === path)?.delimiter || "/";
+				const cut = path.lastIndexOf(delimiter);
+				return cut < 0
+					? name
+					: `${path.slice(0, cut)}${delimiter}${name}`;
 			};
 
 			let result: any = null;
 
 			switch (type) {
 				case "create":
-					result = await imapService.createMailbox(body.mailbox);
+					result = await imapService.createMailbox(
+						body.parent && body.name
+							? await childPath(body.parent, body.name)
+							: body.mailbox,
+					);
 					await refreshFolders();
 					break;
 				case "rename":
@@ -318,7 +338,9 @@ export class ImapMailboxService {
 					}
 					result = await imapService.renameMailbox(
 						body.mailbox,
-						body.targetMailbox,
+						body.name
+							? await renamedPath(body.mailbox, body.name)
+							: body.targetMailbox,
 					);
 					await refreshFolders();
 					break;
