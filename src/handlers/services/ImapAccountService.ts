@@ -104,6 +104,7 @@ function smtpWithStored(
 	account: ImapUsersEmailConnectionEntity,
 	body: Record<string, unknown>,
 ) {
+	const shared = bool(body.smtp_shares_login) && account.auth_type !== "oauth2";
 	return {
 		imap_host: account.imap_host,
 		imap_username: account.imap_username,
@@ -114,11 +115,15 @@ function smtpWithStored(
 			body.smtp_secure !== undefined
 				? bool(body.smtp_secure)
 				: account.smtp_secure,
-		smtp_username: text(body.smtp_username) || account.smtp_username,
+		smtp_username: shared
+			? account.imap_username
+			: text(body.smtp_username) || account.smtp_username,
 		smtp_password:
 			typeof body.smtp_password === "string" && body.smtp_password
 				? body.smtp_password
-				: account.smtp_password,
+				: shared
+					? account.imap_password
+					: account.smtp_password,
 	};
 }
 
@@ -180,8 +185,8 @@ export class ImapAccountService {
 	}
 
 	/**
-	 * PATCH /accounts/:id: change the display name or the SMTP settings of
-	 * the signed-in account, or store a new IMAP password. New credentials are
+	 * PATCH /accounts/:id: change the display name, the IMAP or SMTP server, or
+	 * the password of the signed-in account. New settings are
 	 * checked against the servers before they are saved.
 	 */
 	async update(req: Request, res: Response) {
@@ -199,8 +204,44 @@ export class ImapAccountService {
 				account.display_name = name;
 			}
 
+			const newPassword =
+				typeof body.imap_password === "string" ? body.imap_password : "";
+			const imapKeys = ["imap_host", "imap_port", "imap_secure"];
+			if (newPassword || imapKeys.some((key) => body[key] !== undefined)) {
+				if (account.auth_type === "oauth2") {
+					throw new Error(
+						"This account signs in with Google or Microsoft, so its server and password cannot be changed here",
+					);
+				}
+				const next = {
+					imap_host: text(body.imap_host) || account.imap_host,
+					imap_port:
+						body.imap_port !== undefined
+							? Number(body.imap_port)
+							: account.imap_port,
+					imap_secure:
+						body.imap_secure !== undefined
+							? bool(body.imap_secure)
+							: account.imap_secure,
+					imap_password: newPassword || account.imap_password,
+				};
+				const result = await testImap({
+					...next,
+					imap_username: account.imap_username,
+				});
+				if (!result.ok) {
+					return sendError(
+						res,
+						`IMAP check failed: ${result.error}`,
+						undefined,
+						400,
+					);
+				}
+				Object.assign(account, next, { imap_configured: true });
+			}
+
 			let smtpWarning: string | null = null;
-			const smtpKeys = ["smtp_host", "smtp_port", "smtp_secure", "smtp_username", "smtp_password"];
+			const smtpKeys = ["smtp_host", "smtp_port", "smtp_secure", "smtp_username", "smtp_password", "smtp_shares_login"];
 			if (smtpKeys.some((key) => body[key] !== undefined)) {
 				const next = smtpWithStored(account, body);
 				const result = await testSmtp(next);
@@ -216,24 +257,6 @@ export class ImapAccountService {
 					smtp_password: next.smtp_password,
 					smtp_configured: result.ok,
 				});
-			}
-
-			if (typeof body.imap_password === "string" && body.imap_password) {
-				if (account.auth_type === "oauth2") {
-					throw new Error("This account signs in with Google or Microsoft and has no password");
-				}
-				const result = await testImap({
-					imap_host: account.imap_host,
-					imap_port: account.imap_port,
-					imap_secure: account.imap_secure,
-					imap_username: account.imap_username,
-					imap_password: body.imap_password,
-				});
-				if (!result.ok) {
-					return sendError(res, `IMAP check failed: ${result.error}`, undefined, 400);
-				}
-				account.imap_password = body.imap_password;
-				account.imap_configured = true;
 			}
 
 			const saved = await this.accounts.save(account);

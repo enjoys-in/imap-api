@@ -13,7 +13,7 @@ import { isPrivateAddress } from "./autodiscover.helper";
  *  - "any": no address check.
  * MAIL_ALLOWED_PORTS: comma-separated ports, default the standard mail ports.
  */
-const DEFAULT_PORTS = [25, 143, 465, 587, 993, 2525];
+const DEFAULT_PORTS = [25, 143, 465, 587, 993, 2525, 2587];
 
 type HostPolicy = "public" | "private" | "any";
 

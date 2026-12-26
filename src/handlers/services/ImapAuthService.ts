@@ -855,6 +855,10 @@ export class ImapAuthService {
         requiresSignIn: !user.imap_configured,
         // False when setup finished in read-only IMAP mode (SMTP timed out); the web app offers to enable it.
         smtpConfigured: Boolean(user.smtp_configured),
+        smtpUserName: user.smtp_username || user.imap_username,
+        smtpSharesLogin:
+          (user.smtp_username || user.imap_username) === user.imap_username &&
+          (!user.smtp_password || user.smtp_password === user.imap_password),
       };
 
       return sendSuccess(res, [account]);
