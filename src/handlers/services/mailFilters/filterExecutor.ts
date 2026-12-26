@@ -4,6 +4,7 @@ import { pickMailbox } from "../../helpers/mailbox.resolver";
 import type { ImapService } from "../ImapService";
 import { mailboxStorageService } from "../MailboxStorageService";
 import { messageMutationService } from "../MessageMutationService";
+import { runOutbound } from "./filterOutbound";
 import type { FilterPlan } from "./filterPlan";
 import { REMOVING_ACTIONS, type RuleAction } from "./filterTypes";
 
@@ -27,6 +28,7 @@ export interface ExecutionSummary {
 	flagged: number;
 	moved: number;
 	skipped: number;
+	sent: number;
 }
 
 type Rows = Awaited<ReturnType<typeof mailboxStorageService.getMailboxes>>;
@@ -76,6 +78,7 @@ export async function executePlans(
 		flagged: 0,
 		moved: 0,
 		skipped: 0,
+		sent: 0,
 	};
 	const { imap, path } = ctx;
 	const mutation = {
@@ -85,8 +88,17 @@ export async function executePlans(
 	};
 	const rows = await mailboxStorageService.getMailboxes(ctx.connectionId);
 
+	const undelivered = new Set<number>();
+	for (const plan of plans) {
+		if (plan.outbound.length === 0) continue;
+		const outcome = await runOutbound(ctx, plan);
+		summary.sent += outcome.sent;
+		if (outcome.failed > 0) undelivered.add(plan.uid);
+	}
+
 	const read = plans
 		.filter((p) => p.actions.some((a) => a.type === "markRead"))
+		.filter((p) => !undelivered.has(p.uid))
 		.map((p) => p.uid);
 	const flag = plans
 		.filter((p) => p.actions.some((a) => a.type === "flag"))
@@ -95,6 +107,10 @@ export async function executePlans(
 	for (const plan of plans) {
 		const removing = plan.actions.find((a) => REMOVING_ACTIONS.has(a.type));
 		if (!removing) continue;
+		if (undelivered.has(plan.uid)) {
+			summary.skipped++;
+			continue;
+		}
 		const target = targetPath(removing, rows, path);
 		if (!target) {
 			summary.skipped++;

@@ -4,7 +4,12 @@ import {
 	isMuted,
 	junkVerdict,
 } from "./filterMatchers";
-import type { FilterMessage, FilterSettings, RuleAction } from "./filterTypes";
+import {
+	type FilterMessage,
+	type FilterSettings,
+	OUTBOUND_ACTIONS,
+	type RuleAction,
+} from "./filterTypes";
 
 /**
  * What happens to one new INBOX message, in the web app's order: muted
@@ -21,6 +26,13 @@ export interface FilterPlan {
 	hold: boolean;
 	/** Names of the rules that matched. */
 	rules: string[];
+	outbound: OutboundStep[];
+}
+
+export interface OutboundStep {
+	ruleId: string;
+	ruleName: string;
+	action: RuleAction;
 }
 
 export interface PlanContext {
@@ -28,6 +40,7 @@ export interface PlanContext {
 	accountId: string;
 	/** Senders seen before: decided, earlier mail from them, or mail sent to them. */
 	known: ReadonlySet<string>;
+	autoReplyOn: boolean;
 }
 
 export function hasActiveFilters(settings: FilterSettings): boolean {
@@ -52,6 +65,7 @@ export function planFor(
 		actions: [],
 		hold: false,
 		rules: [],
+		outbound: [],
 	};
 	const sender = message.fromAddress.trim().toLowerCase();
 
@@ -81,13 +95,26 @@ export function planFor(
 	}
 
 	const enabled = settings.rules.filter((rule) => rule.enabled);
-	const matched = actionsFor(enabled, { ...message, accountId: ctx.accountId });
+	const matched = actionsFor(enabled, {
+		...message,
+		accountId: ctx.accountId,
+		autoReplyOn: ctx.autoReplyOn,
+	});
 	if (matched.length > 0) {
 		return {
 			...plan,
 			step: "rules",
 			actions: matched.flatMap((m) => m.actions),
 			rules: matched.map((m) => m.rule.name),
+			outbound: matched.flatMap(({ rule, actions }) =>
+				actions
+					.filter((action) => OUTBOUND_ACTIONS.has(action.type))
+					.map((action) => ({
+						ruleId: rule.id,
+						ruleName: rule.name,
+						action,
+					})),
+			),
 		};
 	}
 	return plan;
