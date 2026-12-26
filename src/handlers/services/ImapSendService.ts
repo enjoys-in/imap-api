@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { imapCache } from "../cache/ImapCacheService";
 import { composeMessage } from "../helpers/compose.helper";
 import { findSentFolder } from "../helpers/folder.helper";
+import { resolveMailbox } from "../helpers/mailbox.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { createSmtpTransport } from "../helpers/smtp.helper";
@@ -12,6 +13,25 @@ import imapBaseService from "./imapBaseService";
 /** Providers that file a copy in Sent themselves when mail goes out over SMTP. */
 const AUTO_SAVES_SENT =
 	/(^|\.)(gmail\.com|googlemail\.com|outlook\.com|office365\.com|hotmail\.com|live\.com)$/i;
+
+interface ReplyTarget {
+	folder: unknown;
+	uid: number;
+	kind: "reply" | "forward";
+}
+
+/** `replyTo: { folder, uid, kind? }`: the message being answered or forwarded. */
+function readReplyTarget(value: unknown): ReplyTarget | null {
+	if (!value || typeof value !== "object") return null;
+	const raw = value as { folder?: unknown; uid?: unknown; kind?: unknown };
+	const uid = Number(String(raw.uid ?? "").replace(/^msg-/, ""));
+	if (!Number.isInteger(uid) || uid <= 0) return null;
+	return {
+		folder: raw.folder,
+		uid,
+		kind: raw.kind === "forward" ? "forward" : "reply",
+	};
+}
 
 export class ImapSendService {
 	/**
@@ -27,10 +47,40 @@ export class ImapSendService {
 				throw new Error("Login required");
 			}
 
+			const connectionId = Number(userMid ?? isUser.id);
+			let input = req.body ?? {};
+
+			// With replyTo the server reads the original's Message-ID and
+			// References itself, so replies thread correctly without the client
+			// having to carry those headers.
+			const target = readReplyTarget(req.body?.replyTo);
+			let original: { path: string; uid: number } | null = null;
+			if (target) {
+				try {
+					const mailbox = await resolveMailbox(connectionId, target.folder);
+					const imap = await getAuthenticatedImapService(userEmail, connectionId);
+					const [parent] = await imap.fetchThreadMessagesByUid(mailbox.path, [
+						target.uid,
+					]);
+					if (parent) {
+						original = { path: mailbox.path, uid: target.uid };
+						if (target.kind === "reply" && parent.message_id) {
+							input = {
+								...input,
+								replyToMessageId: parent.message_id,
+								references: parent.references,
+							};
+						}
+					}
+				} catch (error) {
+					Logging.dev(`Could not read the original message: ${error}`);
+				}
+			}
+
 			// Compose once, so the copy filed in Sent is byte-for-byte what was sent.
 			const { raw, messageId, recipients } = await composeMessage(
 				{ name: isUser.display_name, address: userEmail },
-				req.body ?? {},
+				input,
 			);
 
 			const transporter = await createSmtpTransport(isUser);
@@ -39,7 +89,6 @@ export class ImapSendService {
 				raw,
 			});
 
-			const connectionId = Number(userMid ?? isUser.id);
 			let savedTo: string | null = null;
 			if (!AUTO_SAVES_SENT.test(String(isUser.smtp_host || ""))) {
 				try {
@@ -57,6 +106,22 @@ export class ImapSendService {
 					}
 				} catch (appendErr) {
 					Logging.dev(`Could not append sent message: ${appendErr}`);
+				}
+			}
+
+			// Mark the original as answered or forwarded, as mail clients do.
+			let originalFlagged = false;
+			if (original && target) {
+				try {
+					const imap = await getAuthenticatedImapService(userEmail, connectionId);
+					await imap.setCustomFlags(
+						[original.uid],
+						[target.kind === "forward" ? "$Forwarded" : "\\Answered"],
+						original.path,
+					);
+					originalFlagged = true;
+				} catch (error) {
+					Logging.dev(`Could not flag the original message: ${error}`);
 				}
 			}
 
@@ -79,6 +144,7 @@ export class ImapSendService {
 					response: info.response,
 					savedTo,
 					draftRemoved,
+					originalFlagged,
 				},
 				"Email sent successfully",
 			);

@@ -6,6 +6,8 @@ import { In } from "typeorm";
 export interface StoredMessageInput {
 	uid: number;
 	message_id: string | null;
+	in_reply_to: string | null;
+	references: string[];
 	subject: string | null;
 	from_address: string | null;
 	to_address: string | null;
@@ -85,6 +87,8 @@ export class MessageStorageService {
 	toEmail(message: MessageEntity) {
 		return {
 			message_id: message.message_id,
+			in_reply_to: message.in_reply_to ?? null,
+			references: message.references ?? [],
 			uid: message.uid,
 			type: message.content_type,
 			size: message.size,

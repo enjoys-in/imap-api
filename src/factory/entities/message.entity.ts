@@ -36,6 +36,14 @@ export class MessageEntity {
 	@Column({ type: "varchar", length: 998, nullable: true })
 	message_id!: string | null;
 
+	/** Parent Message-ID (In-Reply-To), for threading stored listings. */
+	@Column({ type: "varchar", length: 998, nullable: true })
+	in_reply_to!: string | null;
+
+	/** Ancestor Message-IDs from the References header, oldest first. */
+	@Column({ name: "message_references", type: "jsonb", default: () => "'[]'" })
+	references!: string[];
+
 	@Column({ type: "text", nullable: true })
 	subject!: string | null;
 

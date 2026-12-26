@@ -29,6 +29,9 @@ const MESSAGE_QUERY: FetchQueryObject = {
 	bodyStructure: true,
 	size: true,
 	internalDate: true,
+	// Only the References header: with In-Reply-To from the envelope it lets
+	// clients thread a plain listing.
+	headers: ["references"],
 };
 
 const UID_BATCH = 500;
@@ -101,6 +104,7 @@ export function toEmailSummary(message: FetchMessageObject) {
 		// Lets clients group a plain listing into conversations without a /threads call.
 		in_reply_to:
 			message.envelope?.inReplyTo?.match(MESSAGE_ID_PATTERN)?.[0] ?? null,
+		references: parseReferences(message.headers),
 		uid: message.uid,
 		type: message.bodyStructure?.type,
 		size: message.size ?? message.bodyStructure?.size,

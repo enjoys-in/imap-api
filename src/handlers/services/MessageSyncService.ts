@@ -18,6 +18,8 @@ const BASELINE_CHUNK = 500;
 const toStored = (message: EmailSummary): StoredMessageInput => ({
 	uid: message.uid,
 	message_id: message.message_id ?? null,
+	in_reply_to: message.in_reply_to ?? null,
+	references: message.references ?? [],
 	subject: message.subject ?? null,
 	from_address: message.from ?? null,
 	to_address: message.to ?? null,
