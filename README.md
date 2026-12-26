@@ -46,6 +46,50 @@ that lack them. The response's `source` says which one was used. When
 replying, pass the parent's `references` to `send-email` along with
 `replyToMessageId` so the reply stays in the thread.
 
+## Sign in with Google or Microsoft
+
+Gmail and Microsoft 365 no longer accept passwords over IMAP. Send the
+browser to `GET /oauth/mail/google/start` or `GET /oauth/mail/microsoft/start`
+(optionally `?redirect=<frontend URL>` on an allowed origin). After consent
+the server logs in to the mailbox with the token (XOAUTH2), creates or updates
+the account, sets the usual `access_token` cookie and redirects to the
+frontend with `#token=…&mid=…&email=…&provider=…` (or `#error=…`). Tokens are
+refreshed automatically. Configure the provider ids and redirects in `.env`
+(see `.env.example`). Password login for such an account answers with a
+message to use the provider button instead.
+
+## Mail operations worth knowing
+
+- **Delete moves to Trash.** `DELETE /emails` moves messages to the server's
+  Trash folder (RFC 6154 `\Trash`). It deletes permanently with
+  `permanent=true`, inside Trash, or when the account has no Trash folder;
+  the response says which (`permanent`, `trash`).
+- **Drafts.** `POST /drafts` saves a draft (same body as `send-email`; `to` and
+  body may be empty) to the Drafts folder; `PUT /drafts/:uid` replaces one.
+  `send-email` with `draftUid` removes the draft once the mail is sent.
+- **Sorting.** `GET /emails` and `search-emails` take `sort=date|arrival|from|subject|size|to`
+  and `order=asc|desc`, using server-side `SORT` (RFC 5256) when available.
+- **Account setup** only connects to public mail servers on standard ports
+  unless `MAIL_HOST_POLICY` / `MAIL_ALLOWED_PORTS` say otherwise.
+- **Credentials** are stored with AES-256-GCM under `ENCRYPTION_KEY`; older
+  values are re-encrypted automatically at startup. Back the key up.
+
+## Upgrading the database
+
+`APP_ENV=DEV` updates the schema automatically. Elsewhere run the migration in
+`src/factory/migrations` after building:
+
+```bash
+bun run build
+npx typeorm migration:run -d build/app/config/Datasource.js
+```
+
+It adds the mail OAuth columns, makes `email_connections.imap_username` unique
+ignoring case (it stops and lists any logins that differ only by case, so you
+can merge them first), widens `mailboxes.uid_next` to bigint, adds
+`mailboxes.synced_modseq` and `oauth_grants.redirect_uri_explicit`, and makes
+push subscriptions unique per account and browser.
+
 ## MCP server
 
 AirSend Mail speaks the [Model Context Protocol](https://modelcontextprotocol.io)
