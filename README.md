@@ -15,6 +15,37 @@ bun run dev              # or: bun run build && bun run start
 Docker: `docker build -t airsend-imap-api .` and run it with the same settings
 as environment variables. The health check is `GET /health`.
 
+## Real-time events
+
+`GET /api/v1/imap/stream` is a Server-Sent Events stream (send the login JWT
+as the `access_token` cookie, or as `?token=` from an `EventSource`). Events:
+
+| Event | When |
+| --- | --- |
+| `connected` | The stream is open. |
+| `mailbox:change` | New mail: `{ path, newCount, unreadCount, totalCount, messages: [{ uid, from, subject, date }] }` |
+| `mailbox:expunge` | Messages were removed from a folder. |
+| `message:flags` | Read, flagged or other flags changed. |
+| `quota:update` | Storage use changed. |
+| `sync:start`, `sync:folder`, `sync:complete` | Progress of `GET /sync-all`. |
+| `job:status` | A background job you started (`/dispatch-job`, empty folder, mark all) changed state. |
+| `warning` | Something failed; `retry: true` means reconnect later. |
+
+## Conversations (threads)
+
+| Call | What it does |
+| --- | --- |
+| `GET /api/v1/imap/threads?folder=INBOX&page=1&limit=25` | Conversations in a folder, newest activity first. Also `unread=true`, `includeSent=true` (fold in your replies), `window=500` (how many recent messages to thread, max 2000). |
+| `GET /api/v1/imap/threads/:uid?folder=INBOX` | Every message of the conversation that message belongs to, oldest first, including your replies in Sent (`includeSent=false` to skip). |
+
+Threading works on any IMAP server and uses the best the server offers, in
+this order: its own thread ids (RFC 8474 `OBJECTID`, Gmail `X-GM-THRID`),
+server-side `THREAD=REFERENCES` (RFC 5256), then the `Message-ID`,
+`In-Reply-To` and `References` headers, with a subject fallback for replies
+that lack them. The response's `source` says which one was used. When
+replying, pass the parent's `references` to `send-email` along with
+`replyToMessageId` so the reply stays in the thread.
+
 ## MCP server
 
 AirSend Mail speaks the [Model Context Protocol](https://modelcontextprotocol.io)
