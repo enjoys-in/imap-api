@@ -24,7 +24,7 @@ export class Interceptor {
 			try {
 				const oldJSON = res.json;
 				res.json = (data) => {
-					if (data && data.then !== undefined) {
+					if (data && typeof data.then === "function") {
 						return data
 							.then((resData: any) => {
 								res.json = oldJSON;
@@ -35,8 +35,17 @@ export class Interceptor {
 								next(error);
 							});
 					}
-					data = Object.assign(data, this.myResponse);
-					return oldJSON.call(res, data);
+					// Only plain objects get the extra fields, on a copy: null, arrays and
+					// primitives pass through, and callers' (possibly cached) objects stay untouched.
+					const isPlainObject =
+						data !== null &&
+						typeof data === "object" &&
+						!Array.isArray(data) &&
+						!Buffer.isBuffer(data);
+					return oldJSON.call(
+						res,
+						isPlainObject ? { ...data, ...this.myResponse } : data,
+					);
 				};
 				next();
 			} catch (error) {

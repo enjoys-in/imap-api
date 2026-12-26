@@ -33,7 +33,7 @@ const __config = {
 		JWT_SECRET_TOKEN: requiredSecret("JWT_SECRET_TOKEN"),
 		APP_SECRET: requiredSecret("APP_SECRET"),
 		/** AES key for Security (aes-256-cbc uses 32 bytes). */
-		ENCRYPTION_KEY: requiredSecret("ENCRYPTION_KEY"),
+		ENCRYPTION_KEY: requiredSecret("ENCRYPTION_KEY", { exact: 32 }),
 		COOKIE_SECRET: process.env.COOKIE_SECRET || "",
 		SESSION_SECRET: process.env.SESSION_SECRET || "",
 	},

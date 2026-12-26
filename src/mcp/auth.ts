@@ -19,7 +19,8 @@ function reject(res: Response, status: number, message: string): void {
 /**
  * Signs the caller in for /mcp. Accepts an MCP personal access token
  * (`Authorization: Bearer asm_…`), which is what Cursor, VS Code and Claude
- * Code should use, or the same login JWT the REST API takes.
+ * Code should use, or the same login JWT the REST API takes, always in the
+ * Authorization header.
  */
 export async function mcpAuth(
 	req: Request,
@@ -32,9 +33,21 @@ export async function mcpAuth(
 		`Bearer realm="${REALM}", resource_metadata="${resourceMetadataUrl(req)}"`,
 	);
 
+	// Only the Authorization header is accepted here: not the cookie (a browser
+	// would send it cross-site) and not ?token= (it would end up in logs).
 	const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
-	if (!bearer?.startsWith(MCP_TOKEN_PREFIX)) {
-		return JwtAuth.validateUser(req, res, next);
+	if (!bearer) {
+		return reject(res, 401, "Authorization header is missing");
+	}
+	if (!bearer.startsWith(MCP_TOKEN_PREFIX)) {
+		try {
+			const user = JwtAuth.userFromToken(bearer);
+			req.user = user;
+			req.clientSecret = user.uid || "";
+			return next();
+		} catch {
+			return reject(res, 401, "Invalid or expired token");
+		}
 	}
 
 	try {

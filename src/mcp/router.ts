@@ -1,4 +1,5 @@
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { Logging } from "@/logs";
 import { type Request, type Response, Router } from "express";
 import { mcpAuth, mcpRateLimit } from "./auth";
 import { createMcpServer } from "./server";
@@ -26,12 +27,17 @@ router.post("/", mcpAuth, mcpRateLimit, async (req: Request, res: Response) => {
 		await server.connect(transport);
 		await transport.handleRequest(req, res, req.body);
 	} catch (error) {
+		// Details go to the log, not to the client.
+		Logging.dev(
+			`[mcp] Request failed: ${error instanceof Error ? error.stack || error.message : String(error)}`,
+			"error",
+		);
 		if (!res.headersSent) {
 			res.status(500).json({
 				jsonrpc: "2.0",
 				error: {
 					code: -32603,
-					message: error instanceof Error ? error.message : "Internal error",
+					message: "Internal error",
 				},
 				id: null,
 			});

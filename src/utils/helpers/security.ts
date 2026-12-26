@@ -237,13 +237,15 @@ export class Security {
 	 * @param {string} uri - The URI of the request.
 	 * @param {any} body - The body of the request.
 	 * @param {string} clientSecret - The client secret used to generate the signature.
-	 * @return {Promise<boolean>} A promise that resolves when the signature is verified.
+	 * @param {string} providedSignature - The hex signature the client sent.
+	 * @return {Promise<boolean>} Whether the provided signature matches.
 	 */
 	async VerifySignature(
 		method: RoutingMethods,
 		uri: string,
 		body: any,
 		clientSecret: string,
+		providedSignature: string,
 	): Promise<boolean> {
 		const expectedSignature = await this.GenerateSignature(
 			method,
@@ -252,7 +254,7 @@ export class Security {
 			clientSecret,
 		);
 		const expectedBuf = Buffer.from(expectedSignature, "hex");
-		const providedBuf = Buffer.from(clientSecret, "hex");
+		const providedBuf = Buffer.from(String(providedSignature ?? ""), "hex");
 		if (expectedBuf.length !== providedBuf.length) return false;
 		return crypto.timingSafeEqual(expectedBuf, providedBuf);
 	}

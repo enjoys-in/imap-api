@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { useHttpsRedirection } from "@/app/common/HttpsRedirection";
 import { Interceptor } from "@/app/common/Interceptors";
 import { RouteResolver } from "@/app/common/RouteResolver";
-import { SessionHandler } from "@/app/common/Session";
 import { Logging } from "@/logs";
 import mcpRouter from "@/mcp/router";
 import oauthRouter from "@/mcp/oauth/router";
@@ -28,6 +27,22 @@ import { AppEvents } from "./utils/services/Events";
 import { Cache } from "./utils/services/redis/cacheService";
 
 const io = getSocketIo();
+
+/** Request URL for the access log, with ?token= / ?access_token= values hidden. */
+morgan.token("safe-url", (req: http.IncomingMessage) =>
+	(req.url ?? "").replace(
+		/([?&](?:access_token|token)=)[^&#]*/gi,
+		"$1[redacted]",
+	),
+);
+
+/**
+ * OAuth and discovery routes are called cross-origin by AI clients; their
+ * router sets its own open CORS (including OPTIONS preflights), so the app's
+ * credentialed allow-list must not answer for them first.
+ */
+const OWN_CORS_PATHS =
+	/^\/(oauth\/(token|register)|\.well-known\/oauth-(protected-resource|authorization-server))(\/|$)/;
 
 class AppServer {
 	static App: Application = express();
@@ -56,29 +71,35 @@ class AppServer {
 		this.MakeAssetsPublic();
 		Modifiers.useRoot(AppServer.App);
 		AppServer.App.use(helmet({ crossOriginResourcePolicy: false }));
-		AppServer.App.use(morgan("dev"));
 		AppServer.App.use(
-			cors({
-				origin: [
-					"http://localhost:9502",
-					"http://localhost:9550",
-					"http://localhost:3000",
-					"http://127.0.0.1:3000",
-					// extra origins, comma separated: CORS_ORIGINS=https://a.com,https://b.com
-					...(process.env.CORS_ORIGINS ?? "")
-						.split(",")
-						.map((o) => o.trim().replace(/\/$/, ""))
-						.filter(Boolean),
-				],
-				optionsSuccessStatus: 200,
-				methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
+			morgan(
+				":method :safe-url :status :response-time ms - :res[content-length]",
+			),
+		);
+		const appCors = cors({
+			origin: [
+				"http://localhost:9502",
+				"http://localhost:9550",
+				"http://localhost:3000",
+				"http://127.0.0.1:3000",
+				// extra origins, comma separated: CORS_ORIGINS=https://a.com,https://b.com
+				...(process.env.CORS_ORIGINS ?? "")
+					.split(",")
+					.map((o) => o.trim().replace(/\/$/, ""))
+					.filter(Boolean),
+			],
+			optionsSuccessStatus: 200,
+			methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
 
-				credentials: true,
-			}),
+			credentials: true,
+		});
+		AppServer.App.use((req, res, next) =>
+			OWN_CORS_PATHS.test(req.path) ? next() : appCors(req, res, next),
 		);
 		AppServer.App.use(bodyParser.json({ limit: "30mb" }));
 		AppServer.App.use(useHttpsRedirection);
-		AppServer.App.use(SessionHandler.forRoot());
+		// express-session is intentionally not registered: nothing reads
+		// req.session, and its MemoryStore grew without bound. See Session.ts.
 		AppServer.App.use(fileUpload({ tempFileDir: "./" }));
 		AppServer.App.use(bodyParser.urlencoded({ extended: false }));
 		AppServer.App.use(AppMiddlewares.attachIoToRequestHandler(io));

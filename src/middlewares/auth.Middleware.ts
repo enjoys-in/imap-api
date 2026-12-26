@@ -8,6 +8,21 @@ import { match } from "path-to-regexp";
 
 export class JwtAuth {
 	/**
+	 * Verifies a login JWT and returns its user. Throws when the token is
+	 * invalid or expired, or when it is not a USER token.
+	 */
+	static userFromToken(token: string): IUser {
+		const decodedToken = jwt.verify(
+			token,
+			__CONFIG__.SECRETS.JWT_SECRET_TOKEN,
+		) as IUser;
+		if (decodedToken.role !== AppRoles.USER) {
+			throw new Error("Access Denied");
+		}
+		return decodedToken;
+	}
+
+	/**
 	 * Validates the user's authorization token.
 	 *
 	 * @param {Request} req - The request object.

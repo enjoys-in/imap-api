@@ -75,14 +75,21 @@ export async function token(req: Request, res: Response): Promise<void> {
 					"A valid code_verifier is required.",
 				);
 			}
-			const grant = await oauthGrantService.redeem("code", body.code);
-			if (
-				!grant ||
-				grant.client_id !== client.client_id ||
-				grant.redirect_uri !== text(body.redirect_uri) ||
-				!grant.code_challenge ||
-				!challengeMatches(verifier, grant.code_challenge)
-			) {
+			const sentRedirect = text(body.redirect_uri);
+			const grant = await oauthGrantService.redeem(
+				"code",
+				body.code,
+				client.client_id,
+				(row) =>
+					// RFC 6749 §4.1.3: redirect_uri is required here only if it was
+					// sent in the authorization request; if sent anyway it must match.
+					(row.redirect_uri_explicit === false && !sentRedirect
+						? true
+						: row.redirect_uri === sentRedirect) &&
+					Boolean(row.code_challenge) &&
+					challengeMatches(verifier, row.code_challenge as string),
+			);
+			if (!grant) {
 				return fail(
 					res,
 					400,
@@ -100,8 +107,9 @@ export async function token(req: Request, res: Response): Promise<void> {
 			const grant = await oauthGrantService.redeem(
 				"refresh",
 				body.refresh_token,
+				client.client_id,
 			);
-			if (!grant || grant.client_id !== client.client_id) {
+			if (!grant) {
 				return fail(
 					res,
 					400,

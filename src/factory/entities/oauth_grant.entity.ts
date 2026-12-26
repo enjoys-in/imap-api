@@ -42,6 +42,14 @@ export class OAuthGrantEntity {
 	@Column({ type: "varchar", length: 2048, nullable: true })
 	redirect_uri!: string | null;
 
+	/**
+	 * Codes only: whether the client sent redirect_uri in the authorization
+	 * request. RFC 6749 §4.1.3 requires it at the token endpoint only then.
+	 * Null on rows from before this column existed: compared as before.
+	 */
+	@Column({ type: "boolean", nullable: true })
+	redirect_uri_explicit!: boolean | null;
+
 	/** Codes only: the PKCE challenge the verifier must match. */
 	@Column({ type: "varchar", length: 128, nullable: true })
 	code_challenge!: string | null;

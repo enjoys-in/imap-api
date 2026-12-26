@@ -30,7 +30,7 @@ export class Modifiers {
 	private set() {
 		this.app.locals.title = this.title;
 		this.app.disable("x-powered-by");
-		this.app.set("trust proxy", 1);
+		this.app.set("trust proxy", Modifiers.trustProxySetting());
 		this.app.set("title", this.title);
 		this.app.use(this.customHeaders);
 		this.app.get("/health", (req, res) => {
@@ -39,6 +39,21 @@ export class Modifiers {
 				.json({ status: "Ok Report Hai Ji", message: "Server is running" });
 		});
 		this.modifiedCustomFunction();
+	}
+
+	/**
+	 * TRUST_PROXY: how many proxy hops to trust for req.ip (default 1). Use 0 or
+	 * "false" when nothing sits in front of the app, otherwise clients can fake
+	 * X-Forwarded-For and dodge per-IP limits. Also accepts express's string
+	 * forms ("loopback", subnets, "true").
+	 */
+	private static trustProxySetting(): number | boolean | string {
+		const raw = (process.env.TRUST_PROXY ?? "").trim();
+		if (raw === "") return 1;
+		if (raw === "false") return false;
+		if (raw === "true") return true;
+		if (/^\d+$/.test(raw)) return Number(raw);
+		return raw;
 	}
 
 	private customHeaders(req: Request, res: Response, next: NextFunction) {

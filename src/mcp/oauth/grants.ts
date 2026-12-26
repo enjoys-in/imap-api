@@ -10,6 +10,8 @@ export interface GrantInput {
 	connectionId: number;
 	scope: string;
 	redirectUri?: string;
+	/** Whether the client sent redirect_uri itself (codes only). */
+	redirectUriExplicit?: boolean;
 	codeChallenge?: string;
 }
 
@@ -38,6 +40,10 @@ export class OAuthGrantService {
 				client_id: input.clientId,
 				connection_id: input.connectionId,
 				redirect_uri: input.redirectUri ?? null,
+				redirect_uri_explicit:
+					input.redirectUriExplicit === undefined
+						? null
+						: input.redirectUriExplicit,
 				code_challenge: input.codeChallenge ?? null,
 				scope: input.scope,
 				expires_at: new Date(Date.now() + ttlMs),
@@ -48,13 +54,20 @@ export class OAuthGrantService {
 	}
 
 	/**
-	 * Spends a code or refresh token exactly once. Presenting one a second time
-	 * means it leaked or was replayed, so everything that client holds for that
-	 * account is revoked.
+	 * Spends a code or refresh token exactly once.
+	 *
+	 * `clientId` is the client presenting the secret, and `accept` checks the
+	 * rest of the request (redirect URI, PKCE). Both are checked BEFORE the
+	 * secret is marked used, so someone holding a leaked code but not the
+	 * verifier cannot burn it. Presenting an already-used secret from the same
+	 * client means it leaked or was replayed, so everything that client holds
+	 * for that account is revoked.
 	 */
 	async redeem(
 		kind: GrantKind,
 		secret: unknown,
+		clientId: string,
+		accept: (row: OAuthGrantEntity) => boolean = () => true,
 	): Promise<OAuthGrantEntity | null> {
 		if (typeof secret !== "string" || !secret.startsWith(PREFIX[kind])) {
 			return null;
@@ -62,12 +75,13 @@ export class OAuthGrantService {
 		const row = await this.repo.findOne({
 			where: { token_hash: hash(secret), kind },
 		});
-		if (!row) return null;
+		if (!row || row.client_id !== clientId) return null;
 		if (row.used_at) {
 			await this.revokeClient(row.connection_id, row.client_id);
 			return null;
 		}
 		if (row.expires_at.getTime() <= Date.now()) return null;
+		if (!accept(row)) return null;
 
 		const claimed = await this.repo.update(
 			{ id: row.id, used_at: IsNull() },

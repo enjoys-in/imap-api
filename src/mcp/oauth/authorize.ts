@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { OAuthClientEntity } from "@/factory/entities";
 import imapBaseService from "@/handlers/services/imapBaseService";
 import type { Request, Response } from "express";
-import { RateLimiterMemory, type RateLimiterRes } from "rate-limiter-flexible";
+import { RateLimiterMemory } from "rate-limiter-flexible";
 import { oauthClientService } from "./clients";
 import { OAUTH, publicBaseUrl } from "./config";
 import { oauthGrantService } from "./grants";
@@ -10,7 +10,7 @@ import { oauthGrantService } from "./grants";
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const FIVE_ATTEMPTS = { points: 5, duration: 15 * 60 };
 
-/** Wrong-password guesses, counted per account and per address. Kept per process. */
+/** Sign-in attempts, counted per account and per address; a success refunds its point. Kept per process. */
 const failuresByAccount = new RateLimiterMemory({
 	keyPrefix: "oauth-acct",
 	...FIVE_ATTEMPTS,
@@ -25,9 +25,6 @@ const text = (value: unknown): string =>
 	typeof value === "string" ? value : "";
 
 const sha = (value: string) => createHash("sha256").update(value).digest();
-
-const isBlocked = (result: RateLimiterRes | null) =>
-	result !== null && result.remainingPoints <= 0;
 
 /** Constant-time comparison that does not leak the length of the stored password. */
 function samePassword(stored: string, typed: string): boolean {
@@ -53,7 +50,9 @@ interface AuthorizeRequest {
 	state: string;
 	codeChallenge: string;
 	resource: string;
-	/** Set when the request is invalid but the redirect target is trusted, so the app can be told. */
+	/** Whether the client sent redirect_uri (vs. the single registered one being used). */
+	redirectUriExplicit: boolean;
+	/** Set when the request is invalid. Shown on the page, never redirected (see showAuthorize). */
 	failure?: { error: string; description: string };
 }
 
@@ -62,9 +61,10 @@ type Resolution =
 	| { ok: false; message: string };
 
 /**
- * Checks an authorization request. Anything wrong with the client or the redirect
- * URI is shown to the user and never redirected, so this page cannot be used as an
- * open redirect. Other problems are reported back to the (now trusted) redirect URI.
+ * Checks an authorization request. Problems found before the user acts are shown
+ * on the page and never redirected: anyone can register a client with any https
+ * redirect URI, so an automatic 302 would make this page an open redirect
+ * (RFC 9700 §4.11.2). Only a user's explicit "Cancel" is sent back to the app.
  */
 async function resolve(source: Record<string, unknown>): Promise<Resolution> {
 	const client = await oauthClientService.find(source.client_id);
@@ -84,6 +84,7 @@ async function resolve(source: Record<string, unknown>): Promise<Resolution> {
 	const request: AuthorizeRequest = {
 		client,
 		redirectUri,
+		redirectUriExplicit: Boolean(requested),
 		state: text(source.state),
 		codeChallenge: text(source.code_challenge),
 		resource: text(source.resource),
@@ -221,10 +222,7 @@ export async function showAuthorize(
 	if (!resolved.ok) return renderError(res, resolved.message);
 	const { request } = resolved;
 	if (request.failure) {
-		return redirectBack(req, res, request, {
-			error: request.failure.error,
-			error_description: request.failure.description,
-		});
+		return renderError(res, request.failure.description);
 	}
 	renderForm(res, request, req.query as Record<string, unknown>);
 }
@@ -238,10 +236,7 @@ export async function submitAuthorize(
 	if (!resolved.ok) return renderError(res, resolved.message);
 	const { request } = resolved;
 	if (request.failure) {
-		return redirectBack(req, res, request, {
-			error: request.failure.error,
-			error_description: request.failure.description,
-		});
+		return renderError(res, request.failure.description);
 	}
 	if (text(body.action) === "deny") {
 		return redirectBack(req, res, request, {
@@ -255,11 +250,14 @@ export async function submitAuthorize(
 	const accountKey = email.toLowerCase();
 	const addressKey = req.ip ?? "unknown";
 
-	const [accountState, addressState] = await Promise.all([
-		failuresByAccount.get(accountKey),
-		failuresByAddress.get(addressKey),
+	// Take the points BEFORE checking the password. Checking first and
+	// consuming after lets parallel requests all pass the check before any
+	// failure is counted.
+	const taken = await Promise.allSettled([
+		failuresByAccount.consume(accountKey),
+		failuresByAddress.consume(addressKey),
 	]);
-	if (isBlocked(accountState) || isBlocked(addressState)) {
+	if (taken.some((result) => result.status === "rejected")) {
 		return renderForm(res, request, body, {
 			status: 429,
 			email,
@@ -267,11 +265,11 @@ export async function submitAuthorize(
 		});
 	}
 
-	const account =
-		email && password
-			? ((await imapBaseService.getUserEmail(email)) ??
-				(await imapBaseService.getUserEmail(accountKey)))
-			: null;
+	let account =
+		email && password ? await imapBaseService.getUserEmail(email) : null;
+	if (!account && email && password && accountKey !== email) {
+		account = await imapBaseService.getUserEmail(accountKey);
+	}
 	// Compare even when there is no account, so timing does not reveal which emails exist.
 	const matches = samePassword(
 		account?.imap_password ?? "\u0000none",
@@ -279,10 +277,6 @@ export async function submitAuthorize(
 	);
 
 	if (!account || !matches) {
-		await Promise.allSettled([
-			failuresByAccount.consume(accountKey),
-			failuresByAddress.consume(addressKey),
-		]);
 		return renderForm(res, request, body, {
 			status: 401,
 			email,
@@ -290,7 +284,11 @@ export async function submitAuthorize(
 		});
 	}
 
-	await failuresByAccount.delete(accountKey);
+	// A successful sign-in gives back the points it took.
+	await Promise.allSettled([
+		failuresByAccount.delete(accountKey),
+		failuresByAddress.reward(addressKey, 1),
+	]);
 	const code = await oauthGrantService.issue(
 		"code",
 		{
@@ -298,6 +296,7 @@ export async function submitAuthorize(
 			connectionId: account.id,
 			scope: OAUTH.scope,
 			redirectUri: request.redirectUri,
+			redirectUriExplicit: request.redirectUriExplicit,
 			codeChallenge: request.codeChallenge,
 		},
 		OAUTH.codeTtlMs,

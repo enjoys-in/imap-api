@@ -60,7 +60,17 @@ export class AppMiddlewares {
 				res.end();
 				return;
 			}
-			if (apiKey !== __CONFIG__.APP.API_KEY) {
+			if (
+				typeof apiKey !== "string" ||
+				!__CONFIG__.APP.API_KEY ||
+				!crypto.timingSafeEqual(
+					crypto.createHash("sha256").update(apiKey).digest(),
+					crypto
+						.createHash("sha256")
+						.update(String(__CONFIG__.APP.API_KEY))
+						.digest(),
+				)
+			) {
 				res.status(401).json({
 					success: false,
 					status_code: {
