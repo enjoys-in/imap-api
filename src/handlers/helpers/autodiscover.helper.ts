@@ -1,4 +1,6 @@
 import { promises as dns } from "node:dns";
+import http, { type IncomingMessage } from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
 import { Logging } from "@/logs";
 
@@ -59,20 +61,75 @@ export function isPrivateAddress(ip: string): boolean {
 	return true;
 }
 
-/** True when `host` is a public DNS name whose every address is public. */
-async function isPublicHost(host: string): Promise<boolean> {
+interface PinnedAddress {
+	address: string;
+	family: number;
+}
+
+/**
+ * Resolve `host` once and return an address to connect to, or null unless it
+ * is a public DNS name whose every address is public. Connecting to this
+ * exact address (not re-resolving) is what defeats DNS rebinding.
+ */
+async function resolvePublicHost(host: string): Promise<PinnedAddress | null> {
 	if (!HOSTNAME_PATTERN.test(host)) {
-		return false;
+		return null;
 	}
 	try {
 		const addresses = await dns.lookup(host, { all: true, verbatim: true });
-		return (
-			addresses.length > 0 &&
-			addresses.every((entry) => !isPrivateAddress(entry.address))
-		);
+		if (
+			addresses.length === 0 ||
+			addresses.some((entry) => isPrivateAddress(entry.address))
+		) {
+			return null;
+		}
+		return addresses[0];
 	} catch {
-		return false;
+		return null;
 	}
+}
+
+/** True when `host` is a public DNS name whose every address is public. */
+export async function isPublicHost(host: string): Promise<boolean> {
+	return (await resolvePublicHost(host)) !== null;
+}
+
+interface PinnedInit {
+	method?: string;
+	headers?: Record<string, string>;
+	body?: string;
+}
+
+/** One HTTP(S) request that connects only to `pinned`, keeping SNI and the certificate check on the hostname. */
+function pinnedRequest(
+	url: URL,
+	init: PinnedInit,
+	pinned: PinnedAddress,
+	signal: AbortSignal,
+): Promise<IncomingMessage> {
+	const transport = url.protocol === "https:" ? https : http;
+	return new Promise((resolve, reject) => {
+		const req = transport.request(
+			url,
+			{
+				method: init.method ?? "GET",
+				headers: init.headers,
+				signal,
+				servername: url.hostname,
+				lookup: (_host, options, callback) => {
+					if ((options as { all?: boolean })?.all) {
+						(callback as any)(null, [pinned]);
+					} else {
+						(callback as any)(null, pinned.address, pinned.family);
+					}
+				},
+			},
+			resolve,
+		);
+		req.on("error", reject);
+		if (init.body) req.write(init.body);
+		req.end();
+	});
 }
 
 /**
@@ -83,8 +140,20 @@ async function isPublicHost(host: string): Promise<boolean> {
  */
 async function safeFetchText(
 	url: string,
-	init: RequestInit = {},
+	init: PinnedInit = {},
 	timeoutMs = 2500,
+): Promise<string | null> {
+	try {
+		return await pinnedFetchText(url, init, timeoutMs);
+	} catch {
+		return null;
+	}
+}
+
+async function pinnedFetchText(
+	url: string,
+	init: PinnedInit,
+	timeoutMs: number,
 ): Promise<string | null> {
 	const signal = AbortSignal.timeout(timeoutMs);
 	let current = url;
@@ -99,35 +168,35 @@ async function safeFetchText(
 		if (parsed.port && !["80", "443"].includes(parsed.port)) {
 			return null;
 		}
-		if (!(await isPublicHost(parsed.hostname))) {
+		const pinned = await resolvePublicHost(parsed.hostname);
+		if (!pinned) {
 			return null;
 		}
-		const res = await fetch(parsed, { ...init, redirect: "manual", signal });
-		if (res.status >= 300 && res.status < 400) {
-			const location = res.headers.get("location");
-			await res.body?.cancel().catch(() => {});
+		const res = await pinnedRequest(parsed, init, pinned, signal);
+		const status = res.statusCode ?? 0;
+		if (status >= 300 && status < 400) {
+			const location = res.headers.location;
+			res.resume();
 			if (!location) return null;
 			current = new URL(location, parsed).toString();
 			// A redirected POST is not replayed; autodiscover answers are GETs anyway.
 			init = { ...init, method: "GET", body: undefined };
 			continue;
 		}
-		if (!res.ok || !res.body) {
-			await res.body?.cancel().catch(() => {});
+		if (status < 200 || status >= 300) {
+			res.resume();
 			return null;
 		}
-		const reader = res.body.getReader();
-		const chunks: Uint8Array[] = [];
+		const chunks: Buffer[] = [];
 		let size = 0;
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			size += value.byteLength;
+		for await (const chunk of res) {
+			const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			size += buffer.byteLength;
 			if (size > MAX_BODY_BYTES) {
-				await reader.cancel().catch(() => {});
+				res.destroy();
 				return null;
 			}
-			chunks.push(value);
+			chunks.push(buffer);
 		}
 		return Buffer.concat(chunks).toString("utf8");
 	}

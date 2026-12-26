@@ -16,6 +16,7 @@ import { ImapFactory } from "../factory/ImapFactory";
 import { autodiscoverConfig } from "../helpers/autodiscover.helper";
 import { enrichEmailList, enrichMailboxList } from "../helpers/email.helper";
 import { formatImapError } from "../helpers/error.helper";
+import { assertMailServersAllowed } from "../helpers/mailhost.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import imapBaseService from "./imapBaseService";
@@ -204,6 +205,16 @@ export class ImapAuthService {
       if (!isUser) {
         return sendError(res, "Not Authenticated", "Not Authenticated", 401);
       }
+      if (imapBaseService.isOAuthAccount(isUser)) {
+        const provider =
+          isUser.oauth_provider === "microsoft" ? "Microsoft" : "Google";
+        return sendError(
+          res,
+          `This account signs in with ${provider}. Use "Sign in with ${provider}" instead of a password.`,
+          "Use OAuth sign-in",
+          400,
+        );
+      }
 
       if (!passwordOk) {
         // The password may have been changed on the mail server since it was
@@ -319,6 +330,7 @@ export class ImapAuthService {
         smtp_username: user || req.body.imap_username,
       });
 
+      await assertMailServersAllowed(config);
       await assertMayClaimAccount(config);
 
       // Evict any existing instance so new credentials take effect immediately
@@ -463,6 +475,7 @@ export class ImapAuthService {
       }
 
       try {
+        await assertMailServersAllowed(config);
         await assertMayClaimAccount(config);
       } catch (claimErr: any) {
         sendLog("init", "error", claimErr.message, 5);

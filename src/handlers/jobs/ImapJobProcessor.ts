@@ -35,16 +35,33 @@ function ownedBy(job: ImapJob, owner: JobOwner): boolean {
  *   - heavy (global sync)
  *
  * These don't need an immediate HTTP response so the API returns a
- * `jobId` instantly and the work happens asynchronously. The client
- * receives status updates via Socket.IO.
+ * `jobId` instantly and the work happens asynchronously. The owner
+ * receives status updates on their event stream (job:status).
+ *
+ * Each account has its own queue, run one job at a time (they share one
+ * IMAP connection); different accounts run in parallel up to
+ * IMAP_JOB_CONCURRENCY, so one user's long job no longer blocks everyone.
  *
  * The queue is in-memory (Map). For production scale you can swap
  * the storage to Redis or BullMQ — the job dispatch API stays the same.
  */
 export class ImapJobProcessor {
 	private static jobs = new Map<string, ImapJob>();
-	private static processing = false;
-	private static queue: string[] = []; // ordered job IDs
+	/** Pending job ids per account, oldest first. */
+	private static queues = new Map<string, string[]>();
+	/** Accounts with a job running right now. */
+	private static running = new Set<string>();
+	private static readonly concurrency = Math.max(
+		1,
+		Number(process.env.IMAP_JOB_CONCURRENCY) || 4,
+	);
+
+	private static accountOf(job: ImapJob): string {
+		const scope = job.payload as { connectionId?: number; userEmail?: string };
+		return scope.connectionId
+			? `mid:${scope.connectionId}`
+			: String(scope.userEmail ?? "").toLowerCase();
+	}
 
 	/**
 	 * Enqueue a new background job and return its ID immediately.
@@ -67,7 +84,10 @@ export class ImapJobProcessor {
 		}
 
 		ImapJobProcessor.jobs.set(job.id, job as ImapJob);
-		ImapJobProcessor.queue.push(job.id);
+		const account = ImapJobProcessor.accountOf(job as ImapJob);
+		const pending = ImapJobProcessor.queues.get(account) ?? [];
+		pending.push(job.id);
+		ImapJobProcessor.queues.set(account, pending);
 
 		// Emit internal event so callers can react
 		AppEvents.emit("imap:job:queued", job);
@@ -120,18 +140,26 @@ export class ImapJobProcessor {
 	// Internal processing loop
 	// ──────────────────────────────────────────────
 
-	private static async processNext(): Promise<void> {
-		if (ImapJobProcessor.processing) return; // already running
-		const jobId = ImapJobProcessor.queue.shift();
-		if (!jobId) return;
-
-		const job = ImapJobProcessor.jobs.get(jobId);
-		if (!job) {
-			ImapJobProcessor.processNext();
-			return;
+	/** Start jobs for idle accounts while there is spare capacity. */
+	private static processNext(): void {
+		for (const [account, pending] of ImapJobProcessor.queues) {
+			if (ImapJobProcessor.running.size >= ImapJobProcessor.concurrency) {
+				return;
+			}
+			if (ImapJobProcessor.running.has(account)) continue;
+			const jobId = pending.shift();
+			if (pending.length === 0) ImapJobProcessor.queues.delete(account);
+			const job = jobId ? ImapJobProcessor.jobs.get(jobId) : undefined;
+			if (!job) continue;
+			ImapJobProcessor.running.add(account);
+			void ImapJobProcessor.run(job).finally(() => {
+				ImapJobProcessor.running.delete(account);
+				setImmediate(() => ImapJobProcessor.processNext());
+			});
 		}
+	}
 
-		ImapJobProcessor.processing = true;
+	private static async run(job: ImapJob): Promise<void> {
 		job.status = "processing";
 		job.startedAt = new Date();
 		ImapJobProcessor.emitStatus(job);
@@ -149,12 +177,6 @@ export class ImapJobProcessor {
 		}
 
 		ImapJobProcessor.emitStatus(job);
-		ImapJobProcessor.processing = false;
-
-		// Process next in queue
-		if (ImapJobProcessor.queue.length > 0) {
-			setImmediate(() => ImapJobProcessor.processNext());
-		}
 	}
 
 	/**
