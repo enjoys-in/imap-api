@@ -48,7 +48,9 @@ export class AppMiddlewares {
 				return next();
 			}
 			const headers = req.headers;
-			const apiKey = headers.api_key || undefined;
+			// EventSource streams and <video>/<audio> or download links cannot set headers,
+			// so the web app sends the key as ?api_key= there.
+			const apiKey = headers.api_key || req.query?.api_key || undefined;
 			if (typeof apiKey === "undefined") {
 				res.status(401).json({
 					success: false,
