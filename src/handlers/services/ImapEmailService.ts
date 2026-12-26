@@ -1,9 +1,7 @@
-import { pipeline } from "node:stream/promises";
 import type { Request, Response } from "express";
 import { imapCache } from "../cache/ImapCacheService";
 import {
 	PART_ID_PATTERN,
-	contentDispositionAttachment,
 	toClientAttachment,
 } from "../helpers/attachment.helper";
 import { cleanBigIntJson, enrichEmailList } from "../helpers/email.helper";
@@ -27,6 +25,7 @@ import { parseSearchQueryString } from "../helpers/search.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
+import { streamAttachment } from "./AttachmentStreamService";
 import type { EmailSummary, ImapService } from "./ImapService";
 import { messageSyncService } from "./MessageSyncService";
 
@@ -740,28 +739,14 @@ export class ImapEmailService {
 				email,
 				connectionId,
 			);
-			await imapService.downloadPart(
-				mailbox.path,
+			// Range-aware (206 for media seeking); see AttachmentStreamService.
+			await streamAttachment(req, res, {
+				client: imapService.getConnection(),
+				path: mailbox.path,
 				uid,
 				part,
-				async (meta, content) => {
-					res.setHeader(
-						"Content-Type",
-						meta.contentType || "application/octet-stream",
-					);
-					res.setHeader(
-						"Content-Disposition",
-						contentDispositionAttachment(meta.filename || `attachment-${part}`),
-					);
-					res.setHeader("X-Content-Type-Options", "nosniff");
-					res.setHeader(
-						"Content-Security-Policy",
-						"sandbox; default-src 'none'",
-					);
-					res.setHeader("Cache-Control", "private, no-store");
-					await pipeline(content, res);
-				},
-			);
+				account: String(connectionId),
+			});
 		} catch (error) {
 			if (res.headersSent) {
 				res.destroy();
