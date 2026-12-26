@@ -20,6 +20,15 @@ export interface StoredMessageInput {
 
 const UPSERT_CHUNK = 500;
 
+export const ATTACHMENT_MATCHES_SQL = `
+	SELECT m.uid AS uid, EXISTS (
+		SELECT 1 FROM jsonb_array_elements(m.attachments) AS a
+		WHERE COALESCE(a->>'isInline', 'false') <> 'true'
+			AND ($3::text IS NULL OR a->>'fileName' ILIKE $3::text)
+	) AS matched
+	FROM messages m
+	WHERE m.mailbox_id = $1 AND m.uid = ANY($2::bigint[])`;
+
 export class MessageStorageService {
 	private get repo() {
 		return InjectRepository(MessageEntity);
@@ -73,6 +82,26 @@ export class MessageStorageService {
 			.orderBy("m.uid", "ASC")
 			.getRawMany();
 		return rows.map((row) => Number(row.uid));
+	}
+
+	async attachmentMatches(
+		mailboxId: number,
+		uids: number[],
+		fileName?: string,
+	): Promise<{ stored: Set<number>; matching: Set<number> }> {
+		const stored = new Set<number>();
+		const matching = new Set<number>();
+		if (uids.length === 0) return { stored, matching };
+		const pattern = fileName
+			? `%${fileName.replace(/[%_\\]/g, "\\$&")}%`
+			: null;
+		const rows: { uid: string | number; matched: boolean }[] =
+			await this.repo.query(ATTACHMENT_MATCHES_SQL, [mailboxId, uids, pattern]);
+		for (const row of rows) {
+			stored.add(Number(row.uid));
+			if (row.matched) matching.add(Number(row.uid));
+		}
+		return { stored, matching };
 	}
 
 	async deleteUids(mailboxId: number, uids: number[]) {
