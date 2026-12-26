@@ -5,6 +5,7 @@ import { Interceptor } from "@/app/common/Interceptors";
 import { RouteResolver } from "@/app/common/RouteResolver";
 import { Logging } from "@/logs";
 import mcpRouter from "@/mcp/router";
+import mailOAuthRouter from "@/mail-oauth/router";
 import oauthRouter from "@/mcp/oauth/router";
 import { AppMiddlewares } from "@/middlewares/app.middleware";
 import AppRoutes from "@/routes/web";
@@ -139,6 +140,10 @@ class AppServer {
 	 */
 	private InitMiddlewares(): void {
 		Logging.dev("Middlewares Initiated");
+		// Google/Microsoft mailbox sign-in. Mounted ahead of the production
+		// header and api_key checks: these are plain browser navigations (and
+		// the provider's redirect back), which cannot carry those headers.
+		AppServer.App.use(mailOAuthRouter);
 		/** Enable Request headers for production */
 		if (
 			__CONFIG__.APP.APP_ENV.toUpperCase() === "PRODUCTION" ||

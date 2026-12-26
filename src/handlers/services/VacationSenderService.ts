@@ -4,10 +4,10 @@ import { InjectRepository } from "@/factory/typeorm";
 import { Logging } from "@/logs";
 import { AppEvents } from "@/utils/services/Events";
 import type { FetchMessageObject } from "imapflow";
-import { createTransport } from "nodemailer";
 import { imapCache } from "../cache/ImapCacheService";
 import { formatImapError } from "../helpers/error.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
+import { createSmtpTransport } from "../helpers/smtp.helper";
 import type { ImapService } from "./ImapService";
 import { folderDiffers } from "./folderDiff";
 import imapBaseService from "./imapBaseService";
@@ -700,15 +700,7 @@ export class VacationSenderService {
 		inbound: InboundEmailContext,
 		userConfig: any,
 	): Promise<void> {
-		const transport = createTransport({
-			host: userConfig.smtp_host,
-			port: Number(userConfig.smtp_port) || 465,
-			secure: Boolean(userConfig.smtp_secure),
-			auth: {
-				user: userConfig.smtp_username,
-				pass: userConfig.smtp_password,
-			},
-		});
+		const transport = await createSmtpTransport(userConfig);
 
 		const cleanSubject = inbound.subject.startsWith("Automatic reply:")
 			? inbound.subject

@@ -335,3 +335,81 @@ export class Security {
 		);
 	};
 }
+
+// ── Stored secrets (mail passwords, OAuth tokens) ──────────────────────────
+
+/** Prefix of the current stored-secret format: AES-256-GCM with ENCRYPTION_KEY. */
+export const SECRET_V2_PREFIX = "enc:v2:";
+const GCM_IV_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+
+function secretKey(): Buffer {
+	const key = Buffer.from(__CONFIG__.SECRETS.ENCRYPTION_KEY, "utf8");
+	if (key.length !== 32) {
+		throw new Error("ENCRYPTION_KEY must be exactly 32 bytes");
+	}
+	return key;
+}
+
+/** True when `value` is in the current (v2) stored-secret format. */
+export function isEncryptedSecretV2(value: unknown): boolean {
+	return typeof value === "string" && value.startsWith(SECRET_V2_PREFIX);
+}
+
+/** True when `value` is in the legacy CryptoJS passphrase format. */
+export function isLegacyEncryptedSecret(value: unknown): boolean {
+	return typeof value === "string" && value.startsWith("U2FsdGVkX1");
+}
+
+/**
+ * Encrypt a secret for storage: "enc:v2:" + base64url(iv | tag | ciphertext),
+ * AES-256-GCM, so tampering is detected. Already-encrypted values and empty
+ * strings are returned unchanged, so it is safe to call repeatedly.
+ */
+export function encryptSecret(plain: string | null | undefined): string {
+	if (plain === null || plain === undefined || plain === "") return plain ?? "";
+	if (isEncryptedSecretV2(plain)) return plain;
+	const iv = crypto.randomBytes(GCM_IV_BYTES);
+	const cipher = crypto.createCipheriv("aes-256-gcm", secretKey(), iv);
+	const ciphertext = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+	const tag = cipher.getAuthTag();
+	return SECRET_V2_PREFIX + Buffer.concat([iv, tag, ciphertext]).toString("base64url");
+}
+
+/**
+ * Decrypt a stored secret. v2 values use AES-256-GCM; anything else is
+ * treated as the legacy CryptoJS passphrase format (keyed by `legacySecret`).
+ * A legacy value that does not decrypt, or decrypts to "", is returned as is
+ * (it was most likely stored in plain text).
+ */
+export function decryptSecret(
+	stored: string | null | undefined,
+	legacySecret: string,
+): string {
+	if (stored === null || stored === undefined || stored === "") return stored ?? "";
+	if (isEncryptedSecretV2(stored)) {
+		const raw = Buffer.from(stored.slice(SECRET_V2_PREFIX.length), "base64url");
+		if (raw.length < GCM_IV_BYTES + GCM_TAG_BYTES) {
+			throw new Error("Stored secret is malformed");
+		}
+		const iv = raw.subarray(0, GCM_IV_BYTES);
+		const tag = raw.subarray(GCM_IV_BYTES, GCM_IV_BYTES + GCM_TAG_BYTES);
+		const decipher = crypto.createDecipheriv("aes-256-gcm", secretKey(), iv);
+		decipher.setAuthTag(tag);
+		return Buffer.concat([
+			decipher.update(raw.subarray(GCM_IV_BYTES + GCM_TAG_BYTES)),
+			decipher.final(),
+		]).toString("utf8");
+	}
+	// CryptoJS passphrase output always starts with base64("Salted__").
+	// Anything else was never encrypted; decrypting it would yield garbage.
+	if (!stored.startsWith("U2FsdGVkX1")) return stored;
+	try {
+		const legacy = CryptoJS.AES.decrypt(stored, legacySecret).toString(
+			CryptoJS.enc.Utf8,
+		);
+		return legacy || stored;
+	} catch {
+		return stored;
+	}
+}

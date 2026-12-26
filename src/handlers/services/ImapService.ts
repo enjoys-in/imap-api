@@ -98,6 +98,9 @@ export function toEmailSummary(message: FetchMessageObject) {
 	collectAttachments(message.bodyStructure, attachments);
 	return {
 		message_id: message.envelope?.messageId,
+		// Lets clients group a plain listing into conversations without a /threads call.
+		in_reply_to:
+			message.envelope?.inReplyTo?.match(MESSAGE_ID_PATTERN)?.[0] ?? null,
 		uid: message.uid,
 		type: message.bodyStructure?.type,
 		size: message.size ?? message.bodyStructure?.size,
@@ -215,12 +218,16 @@ export class ImapService {
 
 	/** True when `config` points at the same account with the same secret. */
 	matches(config: ImapConfig): boolean {
+		const authType = config.auth_type ?? "password";
 		return (
 			this.config.imap_host === config.imap_host &&
 			Number(this.config.imap_port) === Number(config.imap_port) &&
 			Boolean(this.config.imap_secure) === Boolean(config.imap_secure) &&
 			this.config.imap_username === config.imap_username &&
-			this.config.imap_password === config.imap_password
+			(this.config.auth_type ?? "password") === authType &&
+			// OAuth tokens are fetched per connect, so only passwords are compared.
+			(authType === "oauth2" ||
+				this.config.imap_password === config.imap_password)
 		);
 	}
 
@@ -243,7 +250,7 @@ export class ImapService {
 	 * Re-initializes the underlying ImapFlow client if closed or previously connected.
 	 * ImapFlow does not allow re-using an instance once connect() has been called.
 	 */
-	private initClient(): void {
+	private initClient(accessToken?: string): void {
 		if (this.client) {
 			try {
 				this.client.removeAllListeners?.();
@@ -257,14 +264,19 @@ export class ImapService {
 			port: Number(this.config.imap_port),
 			logger: false,
 			secure: !!this.config?.imap_secure,
-			auth: {
-				user: this.config.imap_username,
-				pass: this.config.imap_password,
-			},
+			auth: accessToken
+				? { user: this.config.imap_username, accessToken }
+				: {
+						user: this.config.imap_username,
+						pass: this.config.imap_password,
+					},
 			tls: { servername: this.config.imap_host },
 			connectionTimeout: 30_000,
 			greetingTimeout: 16_000,
 			socketTimeout: 5 * 60_000,
+			// ENABLE QRESYNC (RFC 7162) where offered: expunges arrive as
+			// VANISHED with UIDs, and CONDSTORE mod-sequences are tracked.
+			qresync: true,
 		});
 		this.client = client;
 
@@ -325,9 +337,17 @@ export class ImapService {
 	private connecting?: Promise<void>;
 
 	private async connectFresh() {
-		// ImapFlow strictly prohibits re-using an instance once connect() has been called.
-		// If connect was previously called or client is not usable, create a fresh ImapFlow instance:
-		if ((this.client as any)?._connectCalled || !this.client.usable) {
+		if (this.config.auth_type === "oauth2") {
+			if (!this.config.getAccessToken) {
+				throw new Error(
+					`No access token source for ${this.config.imap_username}; sign in again`,
+				);
+			}
+			// XOAUTH2 tokens expire: build every connection with a current one.
+			this.initClient(await this.config.getAccessToken());
+		} else if ((this.client as any)?._connectCalled || !this.client.usable) {
+			// ImapFlow strictly prohibits re-using an instance once connect() has been called.
+			// If connect was previously called or client is not usable, create a fresh ImapFlow instance:
 			this.initClient();
 		}
 
@@ -1048,6 +1068,121 @@ export class ImapService {
 			});
 		} catch (error: any) {
 			Logging.dev(`[serverThreads] ${path}: ${error?.message ?? error}`);
+			return null;
+		}
+	}
+
+	/** True when CONDSTORE (RFC 7162) is enabled on this connection. */
+	condstoreEnabled(): boolean {
+		const enabled = (this.client as unknown as { enabled?: Set<string> }).enabled;
+		return Boolean(enabled?.has("CONDSTORE"));
+	}
+
+	/**
+	 * Flags changed since `modseq` across the whole currently selected folder
+	 * (FETCH ... CHANGEDSINCE), plus, with QRESYNC, the UIDs expunged since
+	 * (VANISHED). Call it only inside withMailbox(): it uses the selection
+	 * and lock that call already holds. Returns null without CONDSTORE.
+	 */
+	async changesSinceInSelected(modseq: string): Promise<{
+		flags: Map<number, string[]>;
+		vanished: number[];
+		/** False without QRESYNC: expunges are then not reported here. */
+		vanishedReported: boolean;
+	} | null> {
+		const selected = this.client.mailbox;
+		if (!this.condstoreEnabled() || !selected || typeof selected !== "object") {
+			return null;
+		}
+		const qresync = Boolean(
+			(this.client as unknown as { enabled?: Set<string> }).enabled?.has("QRESYNC"),
+		);
+		const path = selected.path;
+		const vanished: number[] = [];
+		const onVanished = (event: { path?: string; uid?: number; vanished?: boolean }) => {
+			if (event?.vanished && event.path === path && typeof event.uid === "number") {
+				vanished.push(event.uid);
+			}
+		};
+		const flags = new Map<number, string[]>();
+		this.events.on("expunge", onVanished);
+		try {
+			for await (const message of this.client.fetch(
+				"1:*",
+				{ uid: true, flags: true },
+				{ uid: true, changedSince: BigInt(modseq) },
+			)) {
+				flags.set(message.uid, Array.from(message.flags ?? []));
+			}
+		} finally {
+			this.events.off("expunge", onVanished);
+		}
+		return { flags, vanished, vanishedReported: qresync };
+	}
+
+	/** True when the server can sort itself (RFC 5256 SORT). */
+	hasServerSort(): boolean {
+		return this.client.capabilities.has("SORT");
+	}
+
+	/**
+	 * Server-side sorting: UID SORT (RFC 5256). Returns every matching UID in
+	 * sorted order, or null when the server lacks or refuses SORT.
+	 */
+	async serverSort(
+		path: string,
+		key: "ARRIVAL" | "DATE" | "FROM" | "SUBJECT" | "SIZE" | "TO" | "CC",
+		reverse: boolean,
+		query?: SearchObject,
+	): Promise<number[] | null> {
+		if (!this.hasServerSort()) return null;
+		try {
+			return await this.inMailbox(path, async (client) => {
+				let criteria: unknown[] = [{ type: "ATOM", value: "ALL" }];
+				if (query && Object.keys(query).length > 0) {
+					// Reuse imapflow's own SEARCH compiler for the criteria. SORT takes
+					// its charset as a fixed argument, so drop a leading CHARSET pair.
+					const { searchCompiler } = require("imapflow/lib/search-compiler");
+					criteria = searchCompiler(client, query);
+					const first = criteria[0] as { value?: string } | undefined;
+					if (first?.value === "CHARSET") criteria = criteria.slice(2);
+				}
+				const program = [
+					...(reverse ? [{ type: "ATOM", value: "REVERSE" }] : []),
+					{ type: "ATOM", value: key },
+				];
+				const run = async (charset: string) => {
+					const sorted: number[] = [];
+					const response = await (client as any).exec(
+						"UID SORT",
+						[program, { type: "ATOM", value: charset }, ...criteria],
+						{
+							untagged: {
+								SORT: async (untagged: { attributes?: { value?: unknown }[] }) => {
+									for (const attribute of untagged?.attributes ?? []) {
+										const value = attribute?.value;
+										if (typeof value === "string" && /^\d+$/.test(value)) {
+											sorted.push(Number(value));
+										}
+									}
+								},
+							},
+						},
+					);
+					response?.next?.();
+					return sorted;
+				};
+				try {
+					return await run("UTF-8");
+				} catch (error) {
+					// Every RFC 5256 server must accept US-ASCII; UTF-8 is optional.
+					const ascii = JSON.stringify(criteria).match(/[^\x00-\x7f]/) === null;
+					if (!ascii) throw error;
+					return run("US-ASCII");
+				}
+			});
+		} catch (error: any) {
+			Logging.dev(`[serverSort] ${path}: ${error?.message ?? error}`);
 			return null;
 		}
 	}

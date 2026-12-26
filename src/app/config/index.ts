@@ -60,6 +60,23 @@ const __config = {
 		PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || "",
 		SUBJECT: process.env.VAPID_SUBJECT || "",
 	},
+	/** Sign-in with Google / Microsoft for mailboxes that only allow XOAUTH2. Unset client ids = provider off. */
+	MAIL_OAUTH: {
+		GOOGLE_CLIENT_ID: process.env.GOOGLE_OAUTH_CLIENT_ID || "",
+		GOOGLE_CLIENT_SECRET: process.env.GOOGLE_OAUTH_CLIENT_SECRET || "",
+		MS_CLIENT_ID: process.env.MS_OAUTH_CLIENT_ID || "",
+		MS_CLIENT_SECRET: process.env.MS_OAUTH_CLIENT_SECRET || "",
+		MS_TENANT: process.env.MS_OAUTH_TENANT || "common",
+		/** Public origin the provider redirects back to; defaults to MCP_PUBLIC_URL / APP_URL. */
+		CALLBACK_BASE: (process.env.MAIL_OAUTH_CALLBACK_BASE || "").replace(/\/+$/, ""),
+		/** Where the browser lands after sign-in when the start request names no redirect. */
+		DEFAULT_REDIRECT: process.env.MAIL_OAUTH_DEFAULT_REDIRECT || "",
+		/** Extra origins a start request's ?redirect= may point at (comma separated). */
+		ALLOWED_REDIRECTS: (process.env.MAIL_OAUTH_ALLOWED_REDIRECTS || "")
+			.split(",")
+			.map((entry) => entry.trim())
+			.filter(Boolean),
+	},
 	CACHE: {
 		CACHE_ENGINE: (process.env.CACHE_ENGINE || "memory").toLowerCase(),
 		CACHE_HOST: process.env.CACHE_HOST || "",

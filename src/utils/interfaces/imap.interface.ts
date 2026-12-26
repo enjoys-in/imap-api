@@ -3,7 +3,12 @@ export interface ImapConfig {
 	imap_port: number;
 	imap_secure: boolean;
 	imap_username: string;
+	/** Empty for "oauth2" accounts. */
 	imap_password: string;
+	/** "oauth2" authenticates with XOAUTH2 access tokens. Default "password". */
+	auth_type?: "password" | "oauth2";
+	/** For "oauth2": a current access token, refreshed when near expiry. Called on every connect. */
+	getAccessToken?: () => Promise<string>;
 }
 export interface SmtpConfig {
 	smtp_host: string;
