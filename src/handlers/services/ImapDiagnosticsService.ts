@@ -1,11 +1,13 @@
 import type { Request, Response } from "express";
 import { imapCache } from "../cache/ImapCacheService";
 import { ImapFactory } from "../factory/ImapFactory";
+import { requireIdentity } from "../helpers/mailbox.helper";
 import {
 	sendAccepted,
 	sendError,
 	sendSuccess,
 } from "../helpers/response.helper";
+import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { type JobOwner, ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
 import imapBaseService from "./imapBaseService";
@@ -25,17 +27,20 @@ export class ImapDiagnosticsService {
 	 */
 	async connectionStatus(req: Request, res: Response) {
 		try {
-			const userEmail = req.user?.email as string;
-			const imapService = ImapFactory.getInstance(userEmail);
+			const { email, connectionId } = requireIdentity(req);
+			const imapService =
+				ImapFactory.getInstance(connectionId) ?? ImapFactory.getInstance(email);
 
 			if (!imapService) {
 				return sendSuccess(res, { connected: false });
 			}
 
+			const connected = imapService.isConnected();
+			const mailbox = imapService.getCurrentMailbox();
 			return sendSuccess(res, {
-				connected: imapService.isConnected(),
-				idling: imapService.isIdling(),
-				currentMailbox: imapService.getCurrentMailbox() || null,
+				connected,
+				idling: connected && Boolean(imapService.isIdling()),
+				currentMailbox: connected && mailbox ? mailbox.path : null,
 				stats: imapService.getConnectionStats(),
 			});
 		} catch (error) {
@@ -134,22 +139,15 @@ export class ImapDiagnosticsService {
 	 */
 	async refreshCapabilities(req: Request, res: Response) {
 		try {
-			const userEmail = req.user?.email as string;
-			if (!userEmail) throw new Error("Login required");
-
-			const service = ImapFactory.getInstance(userEmail);
-			if (!service) {
-				return sendError(
-					res,
-					"No active IMAP connection. Please login first.",
-					undefined,
-					400,
-				);
-			}
+			const { email, connectionId } = requireIdentity(req);
+			const service = await getAuthenticatedImapService({
+				email,
+				mid: connectionId,
+			});
 
 			await service.capabilities.refresh();
 			const data = service.capabilities.toJSON();
-			await imapCache.setCapabilities(userEmail, data, 3600);
+			await imapCache.setCapabilities(email, data, 3600);
 
 			return sendSuccess(res, data, "Capabilities refreshed");
 		} catch (error) {
