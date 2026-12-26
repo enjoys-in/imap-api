@@ -65,6 +65,14 @@ export const validateMailboxOperation = [
 			return true;
 		}),
 
+	body("parent").optional().isString().isLength({ min: 1, max: 255 }),
+	body("name")
+		.optional()
+		.isString()
+		.isLength({ min: 1, max: 255 })
+		.custom((value: string) => !FORBIDDEN_MAILBOX_CHARS.test(value))
+		.withMessage("name must not contain *, % or control characters"),
+
 	// Conditionally validate `targetMailbox` if `type` is rename
 	oneOf([
 		// If type is not rename, skip targetMailbox validation
