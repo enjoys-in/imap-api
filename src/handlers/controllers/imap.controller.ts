@@ -8,6 +8,7 @@ import { imapEmailService } from "../services/ImapEmailService";
 import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
 import { imapStreamService } from "../services/ImapStreamService";
+import { imapThreadService } from "../services/ImapThreadService";
 import { mcpTokenApiService } from "../services/McpTokenService";
 import { pushApiService } from "../services/PushApiService";
 import { vacationSenderService } from "../services/VacationSenderService";
@@ -126,6 +127,16 @@ class ImapController {
 
 	async downloadAttachment(req: Request, res: Response) {
 		return imapEmailService.downloadAttachment(req, res);
+	}
+
+	// ── Conversations ──
+
+	async listThreads(req: Request, res: Response) {
+		return imapThreadService.listThreads(req, res);
+	}
+
+	async getThread(req: Request, res: Response) {
+		return imapThreadService.getThread(req, res);
 	}
 
 	// ── Email Mutations ──

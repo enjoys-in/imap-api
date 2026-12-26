@@ -3,6 +3,7 @@ import { imapAuthService } from "@/handlers/services/ImapAuthService";
 import { imapEmailService } from "@/handlers/services/ImapEmailService";
 import { imapMailboxService } from "@/handlers/services/ImapMailboxService";
 import { imapSendService } from "@/handlers/services/ImapSendService";
+import { imapThreadService } from "@/handlers/services/ImapThreadService";
 import { z } from "zod";
 import { MCP_CONFIG } from "./config";
 import type { ExpressHandler, HandlerInput } from "./invoke";
@@ -175,6 +176,44 @@ export const mcpTools: McpToolDefinition[] = [
 		readOnly: true,
 	}),
 	defineTool({
+		name: "list_threads",
+		title: "List conversations",
+		description:
+			"Lists conversations (threads) in a folder, newest activity first, with message and unread counts and the latest message. Threads the newest messages of the folder (window).",
+		input: {
+			folder: optionalFolder,
+			page: z.number().int().min(1).optional(),
+			limit: z.number().int().min(1).max(100).optional().describe("Threads per page, default 25."),
+			unread: z.boolean().optional().describe("Only conversations with unread mail."),
+			includeSent: z
+				.boolean()
+				.optional()
+				.describe("Fold in your replies from the Sent folder."),
+		},
+		handler: (req, res) => imapThreadService.listThreads(req, res),
+		request: ({ folder, page, limit, unread, includeSent }) => ({
+			query: { folder, page, limit, unread, includeSent },
+		}),
+		readOnly: true,
+	}),
+	defineTool({
+		name: "get_thread",
+		title: "Get a conversation",
+		description:
+			"Returns every message of the conversation a message belongs to, oldest first, including your replies in Sent.",
+		input: {
+			uid: z.number().int().positive().describe("UID of any message in the conversation."),
+			folder: optionalFolder,
+			includeSent: z.boolean().optional().describe("Search Sent too. Default true."),
+		},
+		handler: (req, res) => imapThreadService.getThread(req, res),
+		request: ({ uid, folder, includeSent }) => ({
+			params: { uid: String(uid) },
+			query: { folder, includeSent },
+		}),
+		readOnly: true,
+	}),
+	defineTool({
 		name: "send_email",
 		title: "Send an email",
 		description:
@@ -190,6 +229,10 @@ export const mcpTools: McpToolDefinition[] = [
 				.string()
 				.optional()
 				.describe("Message-ID header of the message being answered."),
+			references: z
+				.string()
+				.optional()
+				.describe("References header of the message being answered, so the reply stays in its thread."),
 		},
 		handler: (req, res) => imapSendService.sendEmail(req, res),
 		request: (args) => ({ body: args }),

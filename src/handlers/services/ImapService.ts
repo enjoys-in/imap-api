@@ -111,6 +111,54 @@ export function toEmailSummary(message: FetchMessageObject) {
 }
 
 export type EmailSummary = ReturnType<typeof toEmailSummary>;
+/** A message plus the headers conversation threading needs. */
+export type ThreadMessage = EmailSummary & {
+	path: string;
+	in_reply_to: string | null;
+	references: string[];
+	/** Server thread id (RFC 8474 THREADID or Gmail X-GM-THRID), when offered. */
+	thread_id: string | null;
+};
+
+const MESSAGE_ID_PATTERN = /<[^<>\s]+>/g;
+
+/** Message-IDs listed in a References header, oldest first. */
+function parseReferences(headers: Buffer | undefined): string[] {
+	if (!headers) return [];
+	const text = headers.toString("utf8").replace(/\r?\n[ \t]+/g, " ");
+	const line = text
+		.split(/\r?\n/)
+		.find((entry) => /^references\s*:/i.test(entry));
+	return line ? (line.slice(line.indexOf(":") + 1).match(MESSAGE_ID_PATTERN) ?? []) : [];
+}
+
+function toThreadMessage(path: string, message: FetchMessageObject): ThreadMessage {
+	const inReplyTo = message.envelope?.inReplyTo?.match(MESSAGE_ID_PATTERN)?.[0] ?? null;
+	return {
+		...toEmailSummary(message),
+		path,
+		in_reply_to: inReplyTo,
+		references: parseReferences(message.headers),
+		thread_id: message.threadId ? String(message.threadId) : null,
+	};
+}
+
+/** Flatten one parenthesised THREAD response branch into its message numbers. */
+function flattenThread(node: unknown, into: number[]): number[] {
+	if (Array.isArray(node)) {
+		for (const child of node) flattenThread(child, into);
+	} else if (node && typeof node === "object") {
+		const value = (node as { value?: unknown; attributes?: unknown }).value;
+		if (typeof value === "string" && /^\d+$/.test(value)) {
+			into.push(Number(value));
+		} else if (Array.isArray((node as { attributes?: unknown }).attributes)) {
+			flattenThread((node as { attributes: unknown[] }).attributes, into);
+		}
+	}
+	return into;
+}
+
+
 /**
  * Key for a per-folder result map: the folder name, as clients expect, or
  * the full path when another folder already uses that name (Archive/2023
@@ -896,6 +944,112 @@ export class ImapService {
 	 */
 	getCurrentMailbox() {
 		return this.client.mailbox;
+	}
+
+	/** True when the server offers native thread ids (OBJECTID or Gmail). */
+	hasNativeThreadIds(): boolean {
+		const caps = this.client.capabilities;
+		return caps.has("OBJECTID") || caps.has("X-GM-EXT-1");
+	}
+
+	/** True when the server can thread by references itself (RFC 5256). */
+	hasServerThreading(): boolean {
+		return this.client.capabilities.has("THREAD=REFERENCES");
+	}
+
+	private threadQuery(): FetchQueryObject {
+		return {
+			...MESSAGE_QUERY,
+			headers: ["references"],
+			...(this.hasNativeThreadIds() ? { threadId: true } : {}),
+		};
+	}
+
+	/**
+	 * The newest `window` messages of a folder, with threading headers.
+	 */
+	async fetchRecentThreadMessages(path: string, window: number) {
+		return this.inMailbox(path, async (client) => {
+			const opened = client.mailbox;
+			if (!opened || typeof opened !== "object") {
+				throw new Error(`Could not open "${path}"`);
+			}
+			const info = {
+				exists: opened.exists,
+				uidValidity: Number(opened.uidValidity),
+				uidNext: opened.uidNext,
+				highestModseq: opened.highestModseq ? String(opened.highestModseq) : null,
+			};
+			const messages: ThreadMessage[] = [];
+			if (opened.exists > 0) {
+				const start = Math.max(1, opened.exists - window + 1);
+				for await (const message of client.fetch(`${start}:*`, this.threadQuery())) {
+					messages.push(toThreadMessage(path, message));
+				}
+			}
+			return { info, messages, windowComplete: opened.exists <= window };
+		});
+	}
+
+	/** Specific messages of a folder, by UID, with threading headers. */
+	async fetchThreadMessagesByUid(path: string, uids: number[]): Promise<ThreadMessage[]> {
+		if (uids.length === 0) return [];
+		return this.inMailbox(path, async (client) => {
+			const found: ThreadMessage[] = [];
+			for await (const message of client.fetch(uids.join(","), this.threadQuery(), {
+				uid: true,
+			})) {
+				found.push(toThreadMessage(path, message));
+			}
+			return found;
+		});
+	}
+
+	/** UIDs in a folder matching a search, or [] when the server refuses it. */
+	async searchUids(path: string, query: SearchObject): Promise<number[]> {
+		try {
+			return await this.uidsWhere(path, query);
+		} catch {
+			return [];
+		}
+	}
+
+	/**
+	 * Server-side threading: UID THREAD REFERENCES (RFC 5256) over a UID range.
+	 * Returns groups of UIDs, or null when the server lacks or refuses it.
+	 */
+	async serverThreads(path: string, uidRange: string): Promise<number[][] | null> {
+		if (!this.hasServerThreading()) return null;
+		try {
+			return await this.inMailbox(path, async (client) => {
+				const groups: number[][] = [];
+				const response = await (client as any).exec(
+					"UID THREAD",
+					[
+						{ type: "ATOM", value: "REFERENCES" },
+						// Every RFC 5256 server must accept US-ASCII; no string criteria follow.
+						{ type: "ATOM", value: "US-ASCII" },
+						{ type: "ATOM", value: "UID" },
+						{ type: "SEQUENCE", value: uidRange },
+					],
+					{
+						untagged: {
+							THREAD: async (untagged: { attributes?: unknown[] }) => {
+								for (const branch of untagged?.attributes ?? []) {
+									const uids = flattenThread(branch, []);
+									if (uids.length > 0) groups.push(uids);
+								}
+							},
+						},
+					},
+				);
+				response?.next?.();
+				return groups;
+			});
+		} catch (error: any) {
+			Logging.dev(`[serverThreads] ${path}: ${error?.message ?? error}`);
+			return null;
+		}
 	}
 
 	private async inMailbox<T>(
