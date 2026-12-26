@@ -1,7 +1,7 @@
 import { MailboxEntity, MessageEntity } from "@/factory/entities";
 import { InjectRepository } from "@/factory/typeorm";
 import type { FetchQueryObject } from "imapflow";
-import type { ImapService } from "../ImapService";
+import { type ImapService, toEmailSummary } from "../ImapService";
 import type { FilterMessage } from "./filterTypes";
 
 /** Where the filter engine gets message facts and sender history. */
@@ -37,6 +37,7 @@ export async function fetchFilterMessages(
 		uid: true,
 		envelope: true,
 		internalDate: true,
+		bodyStructure: true,
 		headers: ["references"],
 		...(imap.hasNativeThreadIds() ? { threadId: true } : {}),
 	};
@@ -62,6 +63,9 @@ export async function fetchFilterMessages(
 				inReplyTo: envelope?.inReplyTo?.match(MESSAGE_ID)?.[0] ?? null,
 				references: parseReferences(message.headers),
 				threadId: message.threadId ? String(message.threadId) : null,
+				attachmentNames: toEmailSummary(message)
+					.attachments.filter((attachment) => !attachment.isInline)
+					.map((attachment) => attachment.fileName),
 			});
 		}
 		return found.sort((a, b) => a.uid - b.uid);

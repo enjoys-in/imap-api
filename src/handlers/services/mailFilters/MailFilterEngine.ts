@@ -3,6 +3,7 @@ import { formatImapError } from "../../helpers/error.helper";
 import { getAuthenticatedImapService } from "../../helpers/session.helper";
 import { mailboxStorageService } from "../MailboxStorageService";
 import { type ArrivalEvent, messageSyncService } from "../MessageSyncService";
+import { vacationSenderService } from "../VacationSenderService";
 import imapBaseService from "../imapBaseService";
 import { filterSettingsStore } from "./FilterSettingsStore";
 import { executePlans } from "./filterExecutor";
@@ -54,6 +55,10 @@ export class MailFilterEngine {
 		return run;
 	}
 
+	settled(connectionId: number): Promise<void> {
+		return this.queues.get(connectionId) ?? Promise.resolve();
+	}
+
 	private async claim(event: ArrivalEvent): Promise<number[]> {
 		const mark = await filterSettingsStore.readMark(event.connectionId);
 		const highest = Math.max(...event.uids);
@@ -93,6 +98,9 @@ export class MailFilterEngine {
 			event.path,
 		);
 		const accountId = `acc-${connectionId}`;
+		const autoReplyOn =
+			settings.rules.some((rule) => rule.enabled && rule.onlyWhenAutoReply) &&
+			(await vacationSenderService.isActive(email));
 
 		for (let i = 0; i < uids.length; i += CHUNK) {
 			const batch = uids.slice(i, i + CHUNK);
@@ -101,6 +109,7 @@ export class MailFilterEngine {
 				connectionId,
 				inboxId: inbox?.id ?? null,
 				accountId,
+				autoReplyOn,
 				batch,
 			});
 			await this.hold(
@@ -124,7 +133,7 @@ export class MailFilterEngine {
 					)
 					.join(
 						", ",
-					)}); read ${summary.read}, flagged ${summary.flagged}, moved ${summary.moved}, skipped ${summary.skipped}`,
+					)}); read ${summary.read}, flagged ${summary.flagged}, moved ${summary.moved}, sent ${summary.sent}, skipped ${summary.skipped}`,
 			);
 		}
 	}
@@ -136,6 +145,7 @@ export class MailFilterEngine {
 			connectionId: number;
 			inboxId: number | null;
 			accountId: string;
+			autoReplyOn: boolean;
 			batch: number[];
 		},
 	): Promise<FilterPlan[]> {
@@ -155,7 +165,11 @@ export class MailFilterEngine {
 			for (const address of found) known.add(address);
 		}
 		return messages.map((message) =>
-			planFor(message, settings, { accountId: ctx.accountId, known }),
+			planFor(message, settings, {
+				accountId: ctx.accountId,
+				autoReplyOn: ctx.autoReplyOn,
+				known,
+			}),
 		);
 	}
 
@@ -196,3 +210,6 @@ export class MailFilterEngine {
 export const mailFilterEngine = new MailFilterEngine();
 
 messageSyncService.onArrivals((event) => mailFilterEngine.onArrivals(event));
+vacationSenderService.afterRules((connectionId) =>
+	mailFilterEngine.settled(connectionId),
+);

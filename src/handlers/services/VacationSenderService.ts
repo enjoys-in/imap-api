@@ -29,7 +29,7 @@ export interface InboundEmailContext {
 	headers?: Record<string, string | string[] | undefined>;
 }
 
-type HeaderMap = Record<string, string | string[] | undefined>;
+export type HeaderMap = Record<string, string | string[] | undefined>;
 
 const INBOX = "INBOX";
 /** Mail older than this (by INTERNALDATE) is never answered, e.g. messages moved into INBOX. */
@@ -42,7 +42,7 @@ const DEFAULT_WATCH_MS = 60_000;
 
 const EMAIL_PATTERN = /[^\s<>(),;:"']+@[^\s<>(),;:"']+/g;
 
-const emailsIn = (value: string | string[] | undefined | null): string[] => {
+export const emailsIn = (value: string | string[] | undefined | null): string[] => {
 	const text = Array.isArray(value) ? value.join(",") : (value ?? "");
 	return (text.match(EMAIL_PATTERN) ?? []).map((email) => email.toLowerCase());
 };
@@ -50,7 +50,7 @@ const emailsIn = (value: string | string[] | undefined | null): string[] => {
 const domainOf = (email: string) =>
 	email.slice(email.lastIndexOf("@") + 1).toLowerCase();
 
-function parseHeaderBlock(raw: Buffer | string | undefined): HeaderMap {
+export function parseHeaderBlock(raw: Buffer | string | undefined): HeaderMap {
 	const headers: HeaderMap = {};
 	if (!raw) {
 		return headers;
@@ -151,6 +151,18 @@ function assertTimeZone(timeZone: string) {
 	}
 }
 
+type ReplyContent = Pick<
+	AutomaticReplyEntity,
+	"account_email" | "message_text" | "message_html"
+>;
+
+interface ReplyTarget {
+	userRecord: NonNullable<
+		Awaited<ReturnType<typeof imapBaseService.getUserEmail>>
+	>;
+	replyTo: string;
+}
+
 export interface AutoReplySettingsDto {
 	isEnabled: boolean;
 	onlyDuringPeriod: boolean;
@@ -176,6 +188,12 @@ export class VacationSenderService {
 	private watching = false;
 	/** Senders being replied to right now in this process (`account|sender`). */
 	private readonly sending = new Set<string>();
+	private rulesSettled: (connectionId: number) => Promise<void> = () =>
+		Promise.resolve();
+
+	afterRules(wait: (connectionId: number) => Promise<void>): void {
+		this.rulesSettled = wait;
+	}
 
 	private get repo() {
 		return InjectRepository(AutomaticReplyEntity);
@@ -243,6 +261,7 @@ export class VacationSenderService {
 		accountEmail: string,
 		path: string,
 		uids: number[],
+		connectionId?: number,
 	): Promise<number> {
 		if (path.toUpperCase() !== INBOX || uids.length === 0) {
 			return 0;
@@ -264,6 +283,8 @@ export class VacationSenderService {
 			return found;
 		});
 
+		if (connectionId) await this.rulesSettled(connectionId);
+
 		const engine = imapCache.getEngine();
 		let sent = 0;
 		for (const message of messages) {
@@ -283,23 +304,7 @@ export class VacationSenderService {
 			if (!claimed) {
 				continue;
 			}
-			const headers = parseHeaderBlock(message.headers);
-			const returnPath = emailsIn(this.getHeader(headers, "return-path"))[0];
-			const inbound: InboundEmailContext = {
-				fromAddress: message.envelope?.from?.[0]?.address || "",
-				toAddresses: (message.envelope?.to ?? [])
-					.map((entry) => entry.address?.toLowerCase())
-					.filter((entry): entry is string => Boolean(entry)),
-				ccAddresses: (message.envelope?.cc ?? [])
-					.map((entry) => entry.address?.toLowerCase())
-					.filter((entry): entry is string => Boolean(entry)),
-				returnPath: this.getHeader(headers, "return-path") === "<>"
-					? ""
-					: (returnPath ?? null),
-				subject: message.envelope?.subject || "",
-				messageId: message.envelope?.messageId || undefined,
-				headers,
-			};
+			const inbound = this.inboundFrom(message);
 			try {
 				if (await this.evaluateAndSendVacationReply(email, inbound)) {
 					sent++;
@@ -311,6 +316,25 @@ export class VacationSenderService {
 			}
 		}
 		return sent;
+	}
+
+	inboundFrom(message: FetchMessageObject): InboundEmailContext {
+		const headers = parseHeaderBlock(message.headers);
+		const returnPath = this.getHeader(headers, "return-path");
+		const addresses = (list: { address?: string }[] | undefined) =>
+			(list ?? [])
+				.map((entry) => entry.address?.toLowerCase())
+				.filter((entry): entry is string => Boolean(entry));
+		return {
+			fromAddress: message.envelope?.from?.[0]?.address || "",
+			toAddresses: addresses(message.envelope?.to),
+			ccAddresses: addresses(message.envelope?.cc),
+			returnPath:
+				returnPath === "<>" ? "" : (emailsIn(returnPath)[0] ?? null),
+			subject: message.envelope?.subject || "",
+			messageId: message.envelope?.messageId || undefined,
+			headers,
+		};
 	}
 
 	/** Called for every sync that found new mail, from any caller. */
@@ -326,7 +350,13 @@ export class VacationSenderService {
 			user.imap_username,
 			event.connectionId,
 		);
-		await this.handleNewMessages(imap, user.imap_username, event.path, event.uids);
+		await this.handleNewMessages(
+			imap,
+			user.imap_username,
+			event.path,
+			event.uids,
+			event.connectionId,
+		);
 	}
 
 	/**
@@ -517,44 +547,11 @@ export class VacationSenderService {
 			return false;
 		}
 
-		// 2. Strict RFC 3834 Anti-Loop Safety Checks
-		if (this.shouldSuppressVacationReply(inbound, email)) {
+		const target = await this.replyTarget(email, inbound);
+		if (!target) {
 			return false;
 		}
-
-		// 3. RFC 5230 4.5: only answer mail addressed to the account itself
-		//    (not Bcc copies, list traffic or spam sent to other addresses).
-		const userRecord = await imapBaseService.getUserEmail(email);
-		if (!userRecord) {
-			Logging.dev(
-				`[VacationSenderService] Cannot send vacation reply: Account ${email} not found`,
-			);
-			return false;
-		}
-		const own = new Set(
-			[email, userRecord.imap_username, userRecord.smtp_username]
-				.filter((value): value is string => Boolean(value?.includes("@")))
-				.map((value) => value.toLowerCase()),
-		);
-		const recipients =
-			inbound.toAddresses || inbound.ccAddresses
-				? [...(inbound.toAddresses ?? []), ...(inbound.ccAddresses ?? [])]
-				: [
-						...emailsIn(inbound.toAddress),
-						...emailsIn(this.getHeader(inbound.headers ?? {}, "to")),
-						...emailsIn(this.getHeader(inbound.headers ?? {}, "cc")),
-					];
-		if (!recipients.some((address) => own.has(address.toLowerCase()))) {
-			return false;
-		}
-
-		// 4. RFC 3834 4: personal responses go to the Return-Path when known.
-		const replyTo = (inbound.returnPath || inbound.fromAddress)
-			.trim()
-			.toLowerCase();
-		if (!replyTo || own.has(replyTo)) {
-			return false;
-		}
+		const { userRecord, replyTo } = target;
 
 		// 5. Audience filters
 		if (
@@ -570,6 +567,84 @@ export class VacationSenderService {
 			return false;
 		}
 
+		return this.claimAndSend(
+			email,
+			settings,
+			inbound,
+			target,
+			settings.rate_limit_days || 1,
+		);
+	}
+
+	async sendRuleReply(
+		accountEmail: string,
+		inbound: InboundEmailContext,
+		replyText: string,
+	): Promise<boolean> {
+		const email = accountEmail.toLowerCase();
+		const target = await this.replyTarget(email, inbound);
+		if (!target) return false;
+		return this.claimAndSend(
+			email,
+			{ account_email: email, message_text: replyText, message_html: null },
+			inbound,
+			target,
+			1,
+		);
+	}
+
+	private async replyTarget(
+		email: string,
+		inbound: InboundEmailContext,
+	): Promise<ReplyTarget | null> {
+		// 2. Strict RFC 3834 Anti-Loop Safety Checks
+		if (this.shouldSuppressVacationReply(inbound, email)) {
+			return null;
+		}
+
+		// 3. RFC 5230 4.5: only answer mail addressed to the account itself
+		//    (not Bcc copies, list traffic or spam sent to other addresses).
+		const userRecord = await imapBaseService.getUserEmail(email);
+		if (!userRecord) {
+			Logging.dev(
+				`[VacationSenderService] Cannot send vacation reply: Account ${email} not found`,
+			);
+			return null;
+		}
+		const own = new Set(
+			[email, userRecord.imap_username, userRecord.smtp_username]
+				.filter((value): value is string => Boolean(value?.includes("@")))
+				.map((value) => value.toLowerCase()),
+		);
+		const recipients =
+			inbound.toAddresses || inbound.ccAddresses
+				? [...(inbound.toAddresses ?? []), ...(inbound.ccAddresses ?? [])]
+				: [
+						...emailsIn(inbound.toAddress),
+						...emailsIn(this.getHeader(inbound.headers ?? {}, "to")),
+						...emailsIn(this.getHeader(inbound.headers ?? {}, "cc")),
+					];
+		if (!recipients.some((address) => own.has(address.toLowerCase()))) {
+			return null;
+		}
+
+		// 4. RFC 3834 4: personal responses go to the Return-Path when known.
+		const replyTo = (inbound.returnPath || inbound.fromAddress)
+			.trim()
+			.toLowerCase();
+		if (!replyTo || own.has(replyTo)) {
+			return null;
+		}
+		return { userRecord, replyTo };
+	}
+
+	private async claimAndSend(
+		email: string,
+		content: ReplyContent,
+		inbound: InboundEmailContext,
+		{ userRecord, replyTo }: ReplyTarget,
+		rateLimitDays: number,
+	): Promise<boolean> {
 		// 6. One reply per sender per window: claim it atomically so the SSE
 		//    stream and the background watchers cannot both send.
 		const lockKey = `${email}|${replyTo}`;
@@ -579,7 +654,7 @@ export class VacationSenderService {
 		this.sending.add(lockKey);
 		const cacheEngine = imapCache.getEngine();
 		const dedupeKey = `vacation_reply:${email}:${replyTo}`;
-		const ttlSeconds = (settings.rate_limit_days || 1) * 86400;
+		const ttlSeconds = rateLimitDays * 86400;
 		try {
 			const claimed = await cacheEngine.setIfAbsent(
 				dedupeKey,
@@ -596,7 +671,7 @@ export class VacationSenderService {
 			const userConfig = imapBaseService.configDTO(userRecord);
 			try {
 				await this.dispatchVacationEmail(
-					settings,
+					content,
 					{ ...inbound, fromAddress: replyTo },
 					userConfig,
 				);
@@ -696,7 +771,7 @@ export class VacationSenderService {
 	 * Dispatches RFC 3834 compliant automated message via SMTP.
 	 */
 	private async dispatchVacationEmail(
-		settings: AutomaticReplyEntity,
+		settings: ReplyContent,
 		inbound: InboundEmailContext,
 		userConfig: any,
 	): Promise<void> {

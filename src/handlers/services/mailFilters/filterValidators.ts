@@ -1,4 +1,4 @@
-import { normalizeSenderEntry } from "./filterMatchers";
+import { isEmailAddress, normalizeSenderEntry } from "./filterMatchers";
 import {
 	JUNK_DEFAULTS,
 	type JunkSettings,
@@ -30,6 +30,8 @@ const MAX_HELD = 20;
 const MAX_DECIDED = 10_000;
 const MAX_MUTED = 1000;
 const MAX_KEYS = 200;
+const MAX_FORWARD_TARGETS = 10;
+const MAX_REPLY_TEXT = 10_000;
 
 type Raw = Record<string, unknown>;
 
@@ -79,9 +81,34 @@ function cleanCondition(item: unknown, label: string): RuleCondition {
 	};
 }
 
+function cleanForwardTo(value: unknown, label: string): string[] {
+	const targets = list(value, MAX_FORWARD_TARGETS, `${label} addresses`).map(
+		(entry) => {
+			const address =
+				typeof entry === "string" ? entry.trim().toLowerCase() : "";
+			if (address.length > 320 || !isEmailAddress(address)) {
+				throw new Error(`${label}: "${String(entry)}" is not an email address`);
+			}
+			return address;
+		},
+	);
+	if (targets.length === 0) {
+		throw new Error(`${label}: add an address to forward to`);
+	}
+	return [...new Set(targets)];
+}
+
 function cleanAction(item: unknown, label: string): RuleAction {
 	const raw = record(item);
 	const type = oneOf(raw.type, RULE_ACTIONS, `${label} type`);
+	if (type === "forward") {
+		return { type, forwardTo: cleanForwardTo(raw.forwardTo, label) };
+	}
+	if (type === "reply") {
+		const replyText = text(raw, "replyText", MAX_REPLY_TEXT, label);
+		if (!replyText.trim()) throw new Error(`${label}: write the reply text`);
+		return { type, replyText };
+	}
 	if (type !== "move") return { type };
 	return { type, folderId: text(raw, "folderId", 1000, label) };
 }
@@ -96,7 +123,8 @@ export function cleanRules(input: unknown): MailRule[] {
 			id: text(raw, "id", 100, label),
 			name: text(raw, "name", 200, label),
 			enabled: raw.enabled !== false,
-			...(typeof accountId === "string" && accountId
+			...(raw.allAccounts === true ? { allAccounts: true } : {}),
+			...(raw.allAccounts !== true && typeof accountId === "string" && accountId
 				? { accountId: text(raw, "accountId", 100, label) }
 				: {}),
 			match: raw.match === "any" ? "any" : "all",
@@ -109,6 +137,7 @@ export function cleanRules(input: unknown): MailRule[] {
 				cleanAction(a, `${label} action`),
 			),
 			stopProcessing: raw.stopProcessing === true,
+			...(raw.onlyWhenAutoReply === true ? { onlyWhenAutoReply: true } : {}),
 			createdAt: text(raw, "createdAt", 40, label, new Date().toISOString()),
 		};
 	});

@@ -5,27 +5,47 @@
  * same JSON is stored here and applied to new INBOX mail on the server.
  */
 
-export type RuleField = "from" | "to" | "subject" | "any";
-export type RuleOperator = "contains" | "notContains" | "equals" | "endsWith";
+export type RuleField =
+	| "from"
+	| "domain"
+	| "to"
+	| "subject"
+	| "any"
+	| "attachment"
+	| "attachmentName"
+	| "every";
+export type RuleOperator =
+	| "contains"
+	| "notContains"
+	| "equals"
+	| "endsWith"
+	| "matches";
 export type RuleActionType =
 	| "move"
 	| "archive"
 	| "delete"
 	| "junk"
 	| "markRead"
-	| "flag";
+	| "flag"
+	| "forward"
+	| "reply";
 
 export const RULE_FIELDS: readonly RuleField[] = [
 	"from",
+	"domain",
 	"to",
 	"subject",
 	"any",
+	"attachment",
+	"attachmentName",
+	"every",
 ];
 export const RULE_OPERATORS: readonly RuleOperator[] = [
 	"contains",
 	"notContains",
 	"equals",
 	"endsWith",
+	"matches",
 ];
 export const RULE_ACTIONS: readonly RuleActionType[] = [
 	"move",
@@ -34,6 +54,8 @@ export const RULE_ACTIONS: readonly RuleActionType[] = [
 	"junk",
 	"markRead",
 	"flag",
+	"forward",
+	"reply",
 ];
 
 /** Actions that take the message out of the Inbox. */
@@ -42,6 +64,11 @@ export const REMOVING_ACTIONS: ReadonlySet<RuleActionType> = new Set([
 	"archive",
 	"delete",
 	"junk",
+]);
+
+export const OUTBOUND_ACTIONS: ReadonlySet<RuleActionType> = new Set([
+	"forward",
+	"reply",
 ]);
 
 export interface RuleCondition {
@@ -54,6 +81,8 @@ export interface RuleAction {
 	type: RuleActionType;
 	/** Web folder id (`fld-<mailbox id>`) or a path, for "move". */
 	folderId?: string;
+	forwardTo?: string[];
+	replyText?: string;
 }
 
 export interface MailRule {
@@ -62,10 +91,12 @@ export interface MailRule {
 	enabled: boolean;
 	/** `acc-<connection id>`; undefined = every account. */
 	accountId?: string;
+	allAccounts?: boolean;
 	match: "all" | "any";
 	conditions: RuleCondition[];
 	actions: RuleAction[];
 	stopProcessing: boolean;
+	onlyWhenAutoReply?: boolean;
 	createdAt: string;
 }
 
@@ -145,4 +176,5 @@ export interface FilterMessage {
 	inReplyTo: string | null;
 	references: string[];
 	threadId: string | null;
+	attachmentNames: string[];
 }
