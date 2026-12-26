@@ -4,9 +4,7 @@ import utils from "@/utils";
 import { MiscellaneousHelper } from "@/utils/helpers/misc";
 import { Security } from "@/utils/helpers/security";
 import type { ImapRequestBody } from "@/utils/interfaces/imap.interface";
-import { REDIS_KEY_NAME } from "@/utils/interfaces/redisName.interface";
 import { AppRoles } from "@/utils/interfaces/user.interface";
-import { Cache } from "@/utils/services/redis/cacheService";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import { createTransport } from "nodemailer";
@@ -22,9 +20,9 @@ import { getAuthenticatedImapService } from "../helpers/session.helper";
 import imapBaseService from "./imapBaseService";
 import { mailboxStorageService } from "./MailboxStorageService";
 import { quotaService } from "./QuotaService";
+import { activeAccounts } from "./activeAccounts";
 
 const securityService = new Security();
-const REDIS_GATE_TIMEOUT_MS = 1500;
 
 /** Login attempts, counted per account and per address. Kept per process. */
 const loginByAccount = new RateLimiterMemory({
@@ -156,28 +154,9 @@ export class ImapAuthService {
       }
       const domain = MiscellaneousHelper.getOnlyDomainFromEmail(username);
 
-      // Check domain restriction if Redis is enabled
-      try {
-        const restricted = await Promise.race([
-          Cache.cache.sIsMember(REDIS_KEY_NAME.ALL_DOMAINS, domain),
-          new Promise<boolean>((resolve) => {
-            setTimeout(() => resolve(false), REDIS_GATE_TIMEOUT_MS).unref();
-          }),
-        ]);
-        if (restricted) {
-          throw new Error(
-            "This Domain is not configured to use IMAP. Please Contact Admin",
-          );
-        }
-      } catch (cacheErr) {
-        // Continue if Redis is unavailable
-        if (
-          cacheErr instanceof Error &&
-          cacheErr.message.includes("configured")
-        ) {
-          throw cacheErr;
-        }
-      }
+      // No domain gate here: login only succeeds for an account that already
+      // passed setup, and setup has no such check, so a gate here only ever locked
+      // out mailboxes that were set up successfully (e.g. on AirSend-hosted domains).
 
       // Take the attempt before checking, so parallel guesses cannot all slip
       // past the limit; a successful login gives the account point back.
@@ -246,6 +225,7 @@ export class ImapAuthService {
         return sendError(res, "Not Authenticated", "Not Authenticated", 401);
       }
       await loginByAccount.delete(accountKey);
+      await activeAccounts.markActive(isUser.id);
 
       const config = imapBaseService.configDTO(isUser) as ImapRequestBody;
       const userMailboxes = await imapBaseService.loginUser(config, isUser.id);
@@ -349,6 +329,7 @@ export class ImapAuthService {
 
       if (isUser?.id) {
         ImapFactory.getOrCreate(config.imap_username, config, isUser.id);
+        await activeAccounts.markActive(isUser.id);
       }
 
       if (isUser?.id && data) {
@@ -658,6 +639,7 @@ export class ImapAuthService {
 
       if (existingUser?.id) {
         ImapFactory.getOrCreate(config.imap_username, config, existingUser.id);
+        await activeAccounts.markActive(existingUser.id);
       }
 
       if (existingUser?.id && rawMailboxes) {
@@ -745,6 +727,7 @@ export class ImapAuthService {
       const userMid = req.user?.uid || (req.user as any)?.mid;
       if (userMid) {
         ImapFactory.removeInstance(userMid);
+        await activeAccounts.markInactive(userMid);
       }
       if (userEmail) {
         ImapFactory.removeInstance(userEmail);

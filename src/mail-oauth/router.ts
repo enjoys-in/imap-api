@@ -17,6 +17,7 @@ import {
 	requestTokens,
 } from "./providers";
 import { tokenColumns } from "./tokens";
+import { activeAccounts } from "@/handlers/services/activeAccounts";
 
 /**
  * Sign-in with Google or Microsoft for mailboxes that refuse passwords.
@@ -248,6 +249,8 @@ router.get("/oauth/mail/:provider/callback", async (req: Request, res: Response)
 			provider,
 			tokens: tokenColumns(tokens),
 		});
+
+		await activeAccounts.markActive(account.id);
 
 		// Warm the folder list, as password login does; sign-in still succeeds without it.
 		try {

@@ -26,6 +26,8 @@ import { Modifiers } from "./app/common/Modifiers";
 import { __CONFIG__ } from "./app/config";
 import { AppEvents } from "./utils/services/Events";
 import { Cache } from "./utils/services/redis/cacheService";
+// Reconnects mailboxes that were in use before a restart (registers on AppEvents "start").
+import "./handlers/services/ActiveAccountRestorer";
 
 const io = getSocketIo();
 

@@ -1,6 +1,7 @@
 import { ImapFactory } from "../factory/ImapFactory";
 import type { ImapService } from "../services/ImapService";
 import imapBaseService from "../services/imapBaseService";
+import { activeAccounts } from "../services/activeAccounts";
 
 export type UserIdentifier =
 	| string
@@ -48,6 +49,7 @@ export async function getAuthenticatedImapService(
 	// 2. If live and authenticated, reuse immediately without reconnecting
 	if (service && service.isConnected()) {
 		service.touch();
+		activeAccounts.touch(mid);
 		return service;
 	}
 
@@ -73,6 +75,7 @@ export async function getAuthenticatedImapService(
 	if (!service.isConnected()) {
 		await service.authenticate();
 	}
+	activeAccounts.touch(resolvedMid);
 
 	return service;
 }

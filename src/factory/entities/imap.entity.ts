@@ -112,6 +112,17 @@ export class ImapUsersEmailConnectionEntity {
 	@Column({ default: false })
 	smtp_configured!: boolean;
 
+	/** Signed in recently: reconnected automatically when the server restarts. */
+	@Column({ default: false })
+	is_active!: boolean;
+
+	@Column({ type: "timestamp", nullable: true })
+	last_login_at!: Date | null;
+
+	/** Last request that used this mailbox (updated at most every few minutes). */
+	@Column({ type: "timestamp", nullable: true })
+	last_seen_at!: Date | null;
+
 	@CreateDateColumn({ name: "created_at" })
 	created_at!: Date;
 
