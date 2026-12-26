@@ -64,6 +64,17 @@ export class MessageStorageService {
 		}
 	}
 
+	/** Every stored UID of a mailbox, ascending. */
+	async uids(mailboxId: number): Promise<number[]> {
+		const rows: { uid: string | number }[] = await this.repo
+			.createQueryBuilder("m")
+			.select("m.uid", "uid")
+			.where("m.mailbox_id = :mailboxId", { mailboxId })
+			.orderBy("m.uid", "ASC")
+			.getRawMany();
+		return rows.map((row) => Number(row.uid));
+	}
+
 	async deleteUids(mailboxId: number, uids: number[]) {
 		if (uids.length === 0) {
 			return;

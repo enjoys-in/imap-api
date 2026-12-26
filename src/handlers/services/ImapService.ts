@@ -189,6 +189,8 @@ export interface MailboxSession {
 	fetch(range: string, byUid: boolean): Promise<EmailSummary[]>;
 	flags(uids: number[]): Promise<Map<number, string[]>>;
 	search(query: SearchObject): Promise<number[]>;
+	/** Sequence number of the message with this UID, or null if it is gone. */
+	seqOf(uid: number): Promise<number | null>;
 }
 
 export class ImapService {
@@ -620,6 +622,14 @@ export class ImapService {
 				search: async (query) => {
 					const found = await this.client.search(query, { uid: true });
 					return Array.isArray(found) ? found : [];
+				},
+				seqOf: async (uid) => {
+					const message = await this.client.fetchOne(
+						String(uid),
+						{ uid: true },
+						{ uid: true },
+					);
+					return message && message.uid === uid ? message.seq : null;
 				},
 			});
 		} finally {

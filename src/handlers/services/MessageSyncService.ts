@@ -9,7 +9,10 @@ import {
 
 const BACKFILL_CHUNK = 100;
 const NEW_MESSAGE_CHUNK = 500;
+/** Newest stored rows whose flags are re-read when the server has no CONDSTORE. */
 const RECONCILE_WINDOW = 100;
+/** Messages missing from the store that one sync fetches back in. */
+const HEAL_CHUNK = 500;
 const SYNC_WINDOW = 50;
 const MAX_PASSES = 25;
 /** Stored rows re-read per chunk when establishing a CONDSTORE baseline. */
@@ -408,18 +411,9 @@ export class MessageSyncService {
 				let removed = changes.vanished.filter((uid) => !fresh.has(uid));
 				await messageStorageService.deleteUids(mailbox.id, removed);
 				if (!changes.vanishedReported) {
-					// CONDSTORE alone does not report expunges: diff the recent rows.
-					const rows = await messageStorageService.getPage(
-						mailbox.id,
-						0,
-						RECONCILE_WINDOW,
-					);
-					const window = await this.reconcile(
-						box,
-						mailbox.id,
-						rows.filter((row) => !fresh.has(row.uid)),
-					);
-					removed = [...new Set([...removed, ...window.removed])];
+					// CONDSTORE alone does not report expunges.
+					const gone = await this.detectRemovals(box, mailbox.id);
+					removed = [...new Set([...removed, ...gone])];
 				}
 				return { removed, updated, modseqSafe: true };
 			}
@@ -429,19 +423,77 @@ export class MessageSyncService {
 			return { ...(await this.reconcileAll(box, mailbox.id, fresh)), modseqSafe: true };
 		}
 
+		// No CONDSTORE: re-read flags of the newest rows, and find removals
+		// across everything stored (not only those rows).
 		const rows = await messageStorageService.getPage(
 			mailbox.id,
 			0,
 			RECONCILE_WINDOW,
 		);
+		const recent = await this.reconcile(
+			box,
+			mailbox.id,
+			rows.filter((row) => !fresh.has(row.uid)),
+		);
+		const gone = await this.detectRemovals(box, mailbox.id);
 		return {
-			...(await this.reconcile(
-				box,
-				mailbox.id,
-				rows.filter((row) => !fresh.has(row.uid)),
-			)),
+			removed: [...new Set([...recent.removed, ...gone])],
+			updated: recent.updated,
 			modseqSafe: false,
 		};
+	}
+
+	/**
+	 * Messages deleted on the server (by any client) that are still stored,
+	 * found without QRESYNC and without re-reading the whole folder.
+	 *
+	 * The store holds every server message between its lowest and highest
+	 * stored UID (new mail is pulled from the cursor, older mail is backfilled
+	 * downwards). Sequence numbers are dense, so the server's count for that
+	 * range is seq(max) - seq(min) + 1. Two tiny FETCHes per sync therefore
+	 * prove nothing was removed; only on a mismatch is the range searched
+	 * and diffed.
+	 * Messages the store is missing inside that range are fetched back in
+	 * (not announced as new: they are not new mail).
+	 */
+	private async detectRemovals(
+		box: MailboxSession,
+		mailboxId: number,
+	): Promise<number[]> {
+		const { min, max, count } = await messageStorageService.bounds(mailboxId);
+		if (count === 0) {
+			return [];
+		}
+		// Server messages in [min, max] = seq(max) - seq(min) + 1. Independent of
+		// EXISTS, so mail arriving meanwhile cannot mask a deletion.
+		const first = await box.seqOf(min);
+		const last = first === null ? null : await box.seqOf(max);
+		if (first !== null && last !== null && last - first + 1 === count) {
+			return [];
+		}
+
+		// Only the stored range: anything above it is new mail, which the
+		// regular pull announces. (Filtering also guards against servers that
+		// answer a range with UIDs outside it.)
+		const onServer = new Set(
+			(await box.search({ uid: `${min}:${max}` })).filter(
+				(uid) => uid >= min && uid <= max,
+			),
+		);
+		const stored = await messageStorageService.uids(mailboxId);
+		const storedSet = new Set(stored);
+		const removed = stored.filter((uid) => !onServer.has(uid));
+		await messageStorageService.deleteUids(mailboxId, removed);
+
+		const missing = [...onServer]
+			.filter((uid) => !storedSet.has(uid))
+			.sort((a, b) => b - a)
+			.slice(0, HEAL_CHUNK);
+		if (missing.length > 0) {
+			const fetched = await box.fetch(missing.join(","), true);
+			await messageStorageService.upsertMany(mailboxId, fetched.map(toStored));
+		}
+		return removed;
 	}
 
 	/** Diff every stored row against the server, chunk by chunk. */
