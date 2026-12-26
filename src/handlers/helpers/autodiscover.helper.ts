@@ -246,7 +246,7 @@ const KNOWN_PRESETS: Record<
 		imapHost: "mail.enjoys.in",
 		imapPort: 993,
 		imapSecure: true,
-		smtpHost: "mail.airsend.in",
+		smtpHost: "mail.enjoys.in",
 		smtpPort: 587,
 		smtpSecure: false,
 	},

@@ -94,16 +94,3 @@ export async function assertMailServerAllowed(
 		);
 	}
 }
-
-/** Check both servers of an account setup request. */
-export async function assertMailServersAllowed(config: {
-	imap_host?: unknown;
-	imap_port?: unknown;
-	smtp_host?: unknown;
-	smtp_port?: unknown;
-}): Promise<void> {
-	await assertMailServerAllowed("IMAP", config.imap_host, config.imap_port);
-	if (config.smtp_host) {
-		await assertMailServerAllowed("SMTP", config.smtp_host, config.smtp_port);
-	}
-}

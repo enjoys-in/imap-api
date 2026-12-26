@@ -14,7 +14,7 @@ import { ImapFactory } from "../factory/ImapFactory";
 import { autodiscoverConfig } from "../helpers/autodiscover.helper";
 import { enrichEmailList, enrichMailboxList } from "../helpers/email.helper";
 import { formatImapError } from "../helpers/error.helper";
-import { assertMailServersAllowed } from "../helpers/mailhost.helper";
+import { resolveSetupServers } from "../helpers/setupServers.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import imapBaseService from "./imapBaseService";
@@ -303,14 +303,17 @@ export class ImapAuthService {
       const imapPass = safeDecryptPassword(req.body.imap_password);
       const smtpPass = safeDecryptPassword(pass);
 
-      const config: ImapRequestBody = imapBaseService.withSmtpDefaults({
+      const requested: ImapRequestBody = imapBaseService.withSmtpDefaults({
         ...req.body,
         imap_password: imapPass,
         smtp_password: smtpPass,
         smtp_username: user || req.body.imap_username,
       });
 
-      await assertMailServersAllowed(config);
+      const { config, keepStoredSmtp } = await resolveSetupServers(requested, {
+        skipSmtp: skipSMTP === "1",
+        smtpProvided: Boolean(req.body.smtp_host),
+      });
       await assertMayClaimAccount(config);
 
       // Evict any existing instance so new credentials take effect immediately
@@ -325,7 +328,7 @@ export class ImapAuthService {
         ...config,
         imap_configured,
         smtp_configured,
-      });
+      }, { keepStoredSmtp });
 
       if (isUser?.id) {
         ImapFactory.getOrCreate(config.imap_username, config, isUser.id);
@@ -437,14 +440,14 @@ export class ImapAuthService {
       const imapPass = safeDecryptPassword(req.body.imap_password);
       const smtpPass = safeDecryptPassword(pass);
 
-      const config: ImapRequestBody = imapBaseService.withSmtpDefaults({
+      const requested: ImapRequestBody = imapBaseService.withSmtpDefaults({
         ...req.body,
         imap_password: imapPass,
         smtp_username: user || req.body.imap_username,
         smtp_password: smtpPass,
       });
 
-      if (!config.imap_host || !config.imap_username || !config.imap_password) {
+      if (!requested.imap_host || !requested.imap_username || !requested.imap_password) {
         sendLog(
           "init",
           "error",
@@ -455,8 +458,13 @@ export class ImapAuthService {
         return;
       }
 
+      let config: ImapRequestBody;
+      let keepStoredSmtp: boolean;
       try {
-        await assertMailServersAllowed(config);
+        ({ config, keepStoredSmtp } = await resolveSetupServers(requested, {
+          skipSmtp: req.query?.skipSMTP === "1",
+          smtpProvided: Boolean(req.body.smtp_host),
+        }));
         await assertMayClaimAccount(config);
       } catch (claimErr: any) {
         sendLog("init", "error", claimErr.message, 5);
@@ -635,7 +643,7 @@ export class ImapAuthService {
         ...config,
         imap_configured: true,
         smtp_configured: smtpConfigured,
-      });
+      }, { keepStoredSmtp });
 
       if (existingUser?.id) {
         ImapFactory.getOrCreate(config.imap_username, config, existingUser.id);

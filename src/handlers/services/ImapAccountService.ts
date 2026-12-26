@@ -24,7 +24,10 @@ const testLimiter = new RateLimiterMemory({
 interface TestResult {
 	ok: boolean;
 	error: string | null;
+	unreachable?: boolean;
 }
+
+const UNREACHABLE = /ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/;
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const bool = (value: unknown) => value === true || value === "true" || value === 1;
@@ -82,7 +85,15 @@ async function testSmtp(body: Record<string, unknown>): Promise<TestResult> {
 		await transport.verify();
 		return { ok: true, error: null };
 	} catch (error: any) {
-		return { ok: false, error: error?.message ?? String(error) };
+		const reason = error?.message ?? String(error);
+		if (UNREACHABLE.test(`${error?.code} ${reason}`)) {
+			return {
+				ok: false,
+				unreachable: true,
+				error: `AirSend's server could not reach ${host}:${port} (${reason}). Its hosting network may block this port.`,
+			};
+		}
+		return { ok: false, error: reason };
 	} finally {
 		transport.close();
 	}
@@ -188,20 +199,22 @@ export class ImapAccountService {
 				account.display_name = name;
 			}
 
+			let smtpWarning: string | null = null;
 			const smtpKeys = ["smtp_host", "smtp_port", "smtp_secure", "smtp_username", "smtp_password"];
 			if (smtpKeys.some((key) => body[key] !== undefined)) {
 				const next = smtpWithStored(account, body);
 				const result = await testSmtp(next);
-				if (!result.ok) {
+				if (!result.ok && !result.unreachable) {
 					return sendError(res, `SMTP check failed: ${result.error}`, undefined, 400);
 				}
+				smtpWarning = result.error;
 				Object.assign(account, {
 					smtp_host: next.smtp_host,
 					smtp_port: next.smtp_port,
 					smtp_secure: next.smtp_secure,
 					smtp_username: next.smtp_username,
 					smtp_password: next.smtp_password,
-					smtp_configured: true,
+					smtp_configured: result.ok,
 				});
 			}
 
@@ -237,6 +250,7 @@ export class ImapAccountService {
 					smtpPort: saved.smtp_port,
 					smtpSecurity: saved.smtp_secure ? "SslOnConnect" : "StartTls",
 					smtpConfigured: Boolean(saved.smtp_configured),
+					smtpWarning,
 				},
 				"Account updated",
 			);

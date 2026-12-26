@@ -1,4 +1,3 @@
-import { __CONFIG__ } from "@/app/config";
 import type { ImapUsersEmailConnectionEntity } from "@/factory/entities/imap.entity";
 import { getFreshAccessToken } from "@/mail-oauth/tokens";
 import { createTransport } from "nodemailer";
@@ -35,9 +34,14 @@ async function accessTokenFor(account: SmtpAccount): Promise<string> {
 export async function createSmtpTransport(account: SmtpAccount) {
 	const user = account.smtp_username || account.imap_username;
 	const secure = Boolean(account.smtp_secure);
+	if (!account.smtp_host) {
+		throw new Error(
+			`No SMTP server is set for ${account.imap_username}. Add one in Settings.`,
+		);
+	}
 	const base = {
-		host: account.smtp_host || __CONFIG__.SMTP_SETTINGS.SMTP_HOST,
-		port: Number(account.smtp_port || __CONFIG__.SMTP_SETTINGS.SMTP_HOST_PORT),
+		host: account.smtp_host,
+		port: Number(account.smtp_port) || (secure ? 465 : 587),
 		secure,
 		connectionTimeout: 30_000,
 	};

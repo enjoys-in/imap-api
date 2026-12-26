@@ -218,13 +218,18 @@ class ImapBaseService {
 		return imapUser.save(instance);
 	}
 
-	async upsertUser(config: Partial<ImapUsersEmailConnectionEntity>) {
+	async upsertUser(
+		config: Partial<ImapUsersEmailConnectionEntity>,
+		{ keepStoredSmtp = false }: { keepStoredSmtp?: boolean } = {},
+	) {
 		// Logins are unique (case-insensitively): update whatever row holds it,
 		// including one left half set up, instead of inserting a duplicate.
 		const existingUser = await this.findAccountByLogin(
 			config.imap_username as string,
 		);
 		if (existingUser) {
+			const sharedPassword =
+				existingUser.smtp_password === existingUser.imap_password;
 			existingUser.imap_host = config.imap_host ?? existingUser.imap_host;
 			existingUser.imap_port = config.imap_port ?? existingUser.imap_port;
 			existingUser.imap_secure = config.imap_secure ?? existingUser.imap_secure;
@@ -244,13 +249,18 @@ class ImapBaseService {
 			if (config.auth_type) {
 				existingUser.auth_type = config.auth_type;
 			}
-			existingUser.smtp_host = config.smtp_host ?? existingUser.smtp_host;
-			existingUser.smtp_port = config.smtp_port ?? existingUser.smtp_port;
-			existingUser.smtp_secure = config.smtp_secure ?? existingUser.smtp_secure;
-			existingUser.smtp_username =
-				config.smtp_username ?? existingUser.smtp_username;
-			if (config.smtp_password) {
-				existingUser.smtp_password = config.smtp_password;
+			if (!keepStoredSmtp || !existingUser.smtp_host) {
+				existingUser.smtp_host = config.smtp_host ?? existingUser.smtp_host;
+				existingUser.smtp_port = config.smtp_port ?? existingUser.smtp_port;
+				existingUser.smtp_secure =
+					config.smtp_secure ?? existingUser.smtp_secure;
+				existingUser.smtp_username =
+					config.smtp_username ?? existingUser.smtp_username;
+				if (config.smtp_password) {
+					existingUser.smtp_password = config.smtp_password;
+				}
+			} else if (sharedPassword && config.imap_password) {
+				existingUser.smtp_password = config.imap_password;
 			}
 			if (config.display_name) {
 				existingUser.display_name = config.display_name;
