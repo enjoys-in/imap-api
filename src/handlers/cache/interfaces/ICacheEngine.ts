@@ -26,6 +26,13 @@ export interface ICacheEngine {
 	set<T = any>(key: string, value: T, ttlSeconds?: number): Promise<void>;
 
 	/**
+	 * Store a value only when the key is absent (or expired), atomically.
+	 * Returns true when this call stored it. Used to claim one-time work,
+	 * such as sending a single vacation reply per sender.
+	 */
+	setIfAbsent<T = any>(key: string, value: T, ttlSeconds?: number): Promise<boolean>;
+
+	/**
 	 * Check if a key exists and has not expired.
 	 */
 	has(key: string): Promise<boolean>;

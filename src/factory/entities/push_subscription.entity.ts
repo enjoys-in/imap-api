@@ -11,6 +11,9 @@ import {
 import { ImapUsersEmailConnectionEntity } from "./imap.entity";
 
 @Entity("push_subscriptions")
+// One browser can hold subscriptions for several accounts; a global unique
+// endpoint made subscribing a second account steal the first one's row.
+@Index(["connection_id", "endpoint"], { unique: true })
 export class PushSubscriptionEntity {
 	@PrimaryGeneratedColumn()
 	id!: number;
@@ -23,7 +26,7 @@ export class PushSubscriptionEntity {
 	@JoinColumn({ name: "connection_id" })
 	connection?: ImapUsersEmailConnectionEntity;
 
-	@Index({ unique: true })
+	@Index()
 	@Column({ type: "varchar", length: 1024 })
 	endpoint!: string;
 

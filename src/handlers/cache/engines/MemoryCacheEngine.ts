@@ -69,6 +69,20 @@ export class MemoryCacheEngine implements ICacheEngine {
 		});
 	}
 
+	async setIfAbsent<T = any>(
+		key: string,
+		value: T,
+		ttlSeconds?: number,
+	): Promise<boolean> {
+		// No await between the check and the write, so this is atomic in-process.
+		const current = this.entries.get(key);
+		if (current && Date.now() <= current.expiresAt) {
+			return false;
+		}
+		await this.set(key, value, ttlSeconds);
+		return true;
+	}
+
 	async has(key: string): Promise<boolean> {
 		const val = await this.get(key);
 		return val !== undefined;

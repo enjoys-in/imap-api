@@ -3,6 +3,9 @@ import { InjectRepository } from "@/factory/typeorm";
 import { In } from "typeorm";
 import type { PushAudience } from "./pushConfig";
 
+/** Audiences the watcher can actually filter on (see PushMailWatcher.audienceFilter). */
+const SUPPORTED_AUDIENCES: readonly PushAudience[] = ["all", "direct"];
+
 export interface PushSubscriptionInput {
 	endpoint: string;
 	p256dh: string;
@@ -21,8 +24,13 @@ export class PushSubscriptionService {
 		connectionId: number,
 		input: PushSubscriptionInput,
 	): Promise<PushSubscriptionEntity> {
+		if (!SUPPORTED_AUDIENCES.includes(input.audience)) {
+			throw new Error(
+				`Notification audience "${input.audience}" is not supported yet; use "all" or "direct"`,
+			);
+		}
 		const existing = await this.repo.findOne({
-			where: { endpoint: input.endpoint },
+			where: { endpoint: input.endpoint, connection_id: connectionId },
 		});
 		const row =
 			existing ??

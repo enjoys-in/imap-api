@@ -1,6 +1,20 @@
 import { MailboxEntity, MailboxQuotaEntity } from "@/factory/entities";
+import { ImapUsersEmailConnectionEntity } from "@/factory/entities/imap.entity";
 import { InjectRepository } from "@/factory/typeorm";
+import { Logging } from "@/logs";
+import { imapCache } from "../cache/ImapCacheService";
 import { toClientMailbox } from "../helpers/email.helper";
+import { messageStorageService } from "./MessageStorageService";
+
+const sameValidity = (
+	stored: string | number | null | undefined,
+	incoming: string | number | null | undefined,
+) =>
+	stored === null ||
+	stored === undefined ||
+	incoming === null ||
+	incoming === undefined ||
+	Number(stored) === Number(incoming);
 
 export class MailboxStorageService {
 	private get mailboxRepo() {
@@ -9,6 +23,42 @@ export class MailboxStorageService {
 
 	private get quotaRepo() {
 		return InjectRepository(MailboxQuotaEntity);
+	}
+
+	private get connectionRepo() {
+		return InjectRepository(ImapUsersEmailConnectionEntity);
+	}
+
+	/**
+	 * A UIDVALIDITY change means every stored UID of the folder now names a
+	 * different message (or none). Drop the stored messages and the sync
+	 * cursor, and the cached bodies, so nothing from the old epoch is served.
+	 *
+	 * Every writer of uid_validity goes through here; otherwise a writer that
+	 * stores the new value first would hide the change from MessageSyncService.
+	 */
+	private async resetEpoch(mailbox: MailboxEntity): Promise<void> {
+		Logging.dev(
+			`[MailboxStorage] UIDVALIDITY changed for ${mailbox.path} (connection ${mailbox.connection_id}); dropping stored messages`,
+		);
+		await messageStorageService.deleteAll(mailbox.id);
+		await this.mailboxRepo.update(
+			{ id: mailbox.id },
+			{ synced_uid_next: null, uid_next: null },
+		);
+		try {
+			const owner = await this.connectionRepo.findOne({
+				where: { id: mailbox.connection_id },
+				select: { id: true, imap_username: true },
+			});
+			if (owner?.imap_username) {
+				await imapCache.invalidateEmailBody(owner.imap_username, mailbox.path);
+			}
+		} catch (error: any) {
+			Logging.dev(
+				`[MailboxStorage] Body cache invalidation failed: ${error?.message}`,
+			);
+		}
 	}
 
 	/**
@@ -87,10 +137,24 @@ export class MailboxStorageService {
 			};
 		});
 
-		// 1. Upsert all current mailboxes
+		// 1. Reset folders whose UIDVALIDITY changed, before the new value is stored
+		const stored = new Map(
+			(await this.getMailboxes(connectionId)).map((box) => [box.path, box]),
+		);
+		for (const entity of entities) {
+			const previous = entity.path ? stored.get(entity.path) : undefined;
+			if (
+				previous &&
+				!sameValidity(previous.uid_validity, entity.uid_validity)
+			) {
+				await this.resetEpoch(previous);
+			}
+		}
+
+		// 2. Upsert all current mailboxes
 		await this.mailboxRepo.upsert(entities, ["connection_id", "path"]);
 
-		// 2. Prune mailboxes that no longer exist on IMAP server
+		// 3. Prune mailboxes that no longer exist on IMAP server
 		const currentPaths = rawMailboxes.map((b) => b.path).filter(Boolean);
 		if (currentPaths.length > 0) {
 			await this.mailboxRepo
@@ -106,6 +170,10 @@ export class MailboxStorageService {
 
 	/**
 	 * Updates counts for a specific mailbox in the database.
+	 *
+	 * When `uid_validity` differs from the stored value the folder's stored
+	 * messages are dropped first (see resetEpoch). MessageSyncService passes
+	 * `{ epochHandled: true }` because it has already reset and re-pulled.
 	 */
 	async updateMailboxCounts(
 		connectionId: number,
@@ -118,7 +186,18 @@ export class MailboxStorageService {
 			synced_uid_next?: number;
 			highest_modseq?: string;
 		},
+		options: { epochHandled?: boolean } = {},
 	): Promise<void> {
+		if (counts.uid_validity !== undefined && !options.epochHandled) {
+			const previous = await this.getMailboxByPath(connectionId, path);
+			if (
+				previous &&
+				!sameValidity(previous.uid_validity, counts.uid_validity)
+			) {
+				await this.resetEpoch(previous);
+			}
+		}
+
 		const updateData: Partial<MailboxEntity> = {};
 		if (counts.total_count !== undefined) {
 			updateData.total_count = counts.total_count;

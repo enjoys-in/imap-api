@@ -42,7 +42,63 @@ export interface SyncDelta {
 	uidValidity: number;
 }
 
+/**
+ * Where the next sync should resume. The SELECT snapshot of UIDNEXT is not
+ * enough on its own: a message that arrives between SELECT and the
+ * `UID FETCH cursor:*` is already stored, and resuming from the snapshot
+ * would announce it a second time. Servers that omit UIDNEXT fall back to
+ * the highest stored UID.
+ */
+async function nextCursor(
+	mailboxId: number,
+	uidNext: number,
+	cursor: number | null,
+): Promise<number | null> {
+	const { max } = await messageStorageService.bounds(mailboxId);
+	const candidates = [uidNext || 0, max > 0 ? max + 1 : 0, cursor ?? 0];
+	const best = Math.max(...candidates);
+	return best > 0 ? best : null;
+}
+
+/** New messages found by a sync, whichever caller ran it. */
+export interface ArrivalEvent {
+	connectionId: number;
+	path: string;
+	uids: number[];
+	uidValidity: number;
+}
+
+export type ArrivalListener = (event: ArrivalEvent) => void | Promise<void>;
+
 export class MessageSyncService {
+	private readonly arrivalListeners = new Set<ArrivalListener>();
+
+	/**
+	 * Subscribe to new-message arrivals. Every sync consumes the arrivals it
+	 * sees (the cursor moves on), so work that must see every new message,
+	 * such as the vacation responder, hooks in here rather than into one of
+	 * the callers (SSE stream, folder watcher, push watcher, page loads).
+	 */
+	onArrivals(listener: ArrivalListener): () => void {
+		this.arrivalListeners.add(listener);
+		return () => {
+			this.arrivalListeners.delete(listener);
+		};
+	}
+
+	private emitArrivals(event: ArrivalEvent): void {
+		if (event.uids.length === 0) {
+			return;
+		}
+		for (const listener of this.arrivalListeners) {
+			try {
+				void Promise.resolve(listener(event)).catch(() => undefined);
+			} catch {
+				// A failing listener must never break a sync.
+			}
+		}
+	}
+
 	private readonly inFlight = new Map<
 		string,
 		{ startedAt: number; task: Promise<SyncDelta> }
@@ -71,9 +127,24 @@ export class MessageSyncService {
 		return imap.withMailbox(path, async (box) => {
 			const { exists, uidNext, uidValidity, highestModseq } = box.info;
 
-			const cursor = await this.resetIfStale(mailbox, box);
+			const { cursor, epochReset } = await this.resetIfStale(mailbox, box);
+			const previousNext = cursor ?? mailbox.uid_next;
 			const pulled = await this.pullNew(box, mailbox.id, limit, cursor);
 			const fresh = new Set(pulled.map((message) => message.uid));
+			if (!epochReset) {
+				this.emitArrivals({
+					connectionId,
+					path,
+					uidValidity,
+					uids: pulled
+						.filter((message) =>
+							cursor !== null
+								? true
+								: previousNext !== null && message.uid >= previousNext,
+						)
+						.map((message) => message.uid),
+				});
+			}
 
 			let rows: MessageEntity[] = [];
 			for (let pass = 0; pass < MAX_PASSES; pass++) {
@@ -97,13 +168,19 @@ export class MessageSyncService {
 				}
 			}
 
-			await mailboxStorageService.updateMailboxCounts(connectionId, path, {
-				total_count: exists,
-				uid_next: uidNext,
-				uid_validity: uidValidity,
-				synced_uid_next: uidNext,
-				...(highestModseq ? { highest_modseq: highestModseq } : {}),
-			});
+			const synced = await nextCursor(mailbox.id, uidNext, cursor);
+			await mailboxStorageService.updateMailboxCounts(
+				connectionId,
+				path,
+				{
+					total_count: exists,
+					...(uidNext ? { uid_next: uidNext } : {}),
+					uid_validity: uidValidity,
+					...(synced !== null ? { synced_uid_next: synced } : {}),
+					...(highestModseq ? { highest_modseq: highestModseq } : {}),
+				},
+				{ epochHandled: true },
+			);
 
 			return {
 				emails: rows.map((row) => messageStorageService.toEmail(row)).reverse(),
@@ -119,8 +196,6 @@ export class MessageSyncService {
 		const synced =
 			mailbox.synced_uid_next !== null &&
 			mailbox.synced_uid_next !== undefined &&
-			mailbox.uid_next !== null &&
-			mailbox.uid_next !== undefined &&
 			mailbox.uid_validity !== null &&
 			mailbox.uid_validity !== undefined;
 		if (!synced) {
@@ -137,7 +212,7 @@ export class MessageSyncService {
 			emails: rows.map((row) => messageStorageService.toEmail(row)).reverse(),
 			totalCount: total,
 			hasMore: offset + rows.length < total,
-			uidNext: Number(mailbox.uid_next),
+			uidNext: Number(mailbox.uid_next ?? mailbox.synced_uid_next),
 			uidValidity: Number(mailbox.uid_validity),
 		};
 	}
@@ -204,12 +279,15 @@ export class MessageSyncService {
 		return imap.withMailbox(path, async (box) => {
 			const { exists, uidNext, uidValidity, highestModseq } = box.info;
 
-			const cursor = await this.resetIfStale(mailbox, box);
+			const { cursor, epochReset } = await this.resetIfStale(mailbox, box);
 			const previousNext = cursor ?? mailbox.uid_next;
 			const pulled = await this.pullNew(box, mailbox.id, SYNC_WINDOW, cursor);
 			const fresh = new Set(pulled.map((message) => message.uid));
-			const arrived =
-				cursor !== null
+			// After a UIDVALIDITY change the old uid_next means nothing, so
+			// re-pulled messages must not be announced (or pushed) as new.
+			const arrived = epochReset
+				? []
+				: cursor !== null
 					? pulled
 					: pulled.filter(
 							(message) => previousNext !== null && message.uid >= previousNext,
@@ -228,14 +306,27 @@ export class MessageSyncService {
 
 			const unseen = exists === 0 ? [] : await box.search({ seen: false });
 
-			await mailboxStorageService.updateMailboxCounts(connectionId, path, {
-				total_count: exists,
-				unseen_count: unseen.length,
-				uid_next: uidNext,
-				uid_validity: uidValidity,
-				synced_uid_next: uidNext,
-				...(highestModseq ? { highest_modseq: highestModseq } : {}),
+			this.emitArrivals({
+				connectionId,
+				path,
+				uidValidity,
+				uids: arrived.map((message) => message.uid),
 			});
+
+			const synced = await nextCursor(mailbox.id, uidNext, cursor);
+			await mailboxStorageService.updateMailboxCounts(
+				connectionId,
+				path,
+				{
+					total_count: exists,
+					unseen_count: unseen.length,
+					...(uidNext ? { uid_next: uidNext } : {}),
+					uid_validity: uidValidity,
+					...(synced !== null ? { synced_uid_next: synced } : {}),
+					...(highestModseq ? { highest_modseq: highestModseq } : {}),
+				},
+				{ epochHandled: true },
+			);
 
 			return {
 				path,
@@ -249,7 +340,7 @@ export class MessageSyncService {
 				previousTotal: Number(mailbox.total_count),
 				totalCount: exists,
 				unseenCount: unseen.length,
-				uidNext,
+				uidNext: uidNext || (synced ?? 0),
 				uidValidity,
 			};
 		});
@@ -258,7 +349,7 @@ export class MessageSyncService {
 	private async resetIfStale(
 		mailbox: MailboxEntity,
 		box: MailboxSession,
-	): Promise<number | null> {
+	): Promise<{ cursor: number | null; epochReset: boolean }> {
 		const { exists, uidValidity } = box.info;
 		const changed =
 			mailbox.uid_validity !== null &&
@@ -266,9 +357,9 @@ export class MessageSyncService {
 			Number(mailbox.uid_validity) !== uidValidity;
 		if (exists === 0 || changed) {
 			await messageStorageService.deleteAll(mailbox.id);
-			return null;
+			return { cursor: null, epochReset: changed };
 		}
-		return mailbox.synced_uid_next;
+		return { cursor: mailbox.synced_uid_next, epochReset: false };
 	}
 
 	private async pullNew(
@@ -288,8 +379,9 @@ export class MessageSyncService {
 		if (max === 0 || cursor === null) {
 			const start = Math.max(exists - window + 1, 1);
 			fetched = await box.fetch(`${start}:${exists}`, false);
-		} else if (uidNext > cursor) {
-			if (uidNext - cursor <= NEW_MESSAGE_CHUNK) {
+		} else if (!uidNext || uidNext > cursor) {
+			// No UIDNEXT from the server: ask for everything from the cursor on.
+			if (uidNext && uidNext - cursor <= NEW_MESSAGE_CHUNK) {
 				fetched = await box.fetch(`${cursor}:*`, true);
 			} else {
 				const uids = await box.search({ uid: `${cursor}:*` });

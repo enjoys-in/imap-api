@@ -51,7 +51,16 @@ export class MailboxEntity {
 	@Column({ type: "bigint", nullable: true })
 	uid_validity!: string | number | null;
 
-	@Column({ type: "int", nullable: true })
+	// UIDs are 32-bit unsigned; an int column overflows past 2^31-1.
+	@Column({
+		type: "bigint",
+		nullable: true,
+		transformer: {
+			to: (value?: number | null) => value,
+			from: (value?: string | number | null) =>
+				value === null || value === undefined ? value : Number(value),
+		},
+	})
 	uid_next!: number | null;
 
 	@Column({ type: "varchar", length: 100, nullable: true })

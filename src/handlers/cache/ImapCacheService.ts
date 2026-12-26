@@ -5,6 +5,13 @@ import type { ICacheEngine } from "./interfaces/ICacheEngine";
 import { ProfileCache, type ProfilePrimary } from "./ProfileCache";
 
 /**
+ * Mailbox names are case-sensitive in IMAP, except INBOX (RFC 3501 5.1).
+ * Lowercasing every name would make "Archive" and "archive" share entries.
+ */
+const folderKey = (folder: string) =>
+  folder.toUpperCase() === "INBOX" ? "INBOX" : folder;
+
+/**
  * Domain-specific Cache Service for IMAP operations.
  * Decoupled storage layer that operates on top of any pluggable ICacheEngine
  * (In-Memory, Redis, or RocksDB).
@@ -19,7 +26,8 @@ export class ImapCacheService {
   private profiles: ProfileCache;
 
   constructor(engine?: ICacheEngine, profilePrimary?: ProfilePrimary | null) {
-    this.engine = engine || CacheEngineFactory.create("rocksdb");
+    // No argument: the factory honours CACHE_ENGINE (memory by default).
+    this.engine = engine || CacheEngineFactory.create();
     this.profilePrimary =
       profilePrimary !== undefined
         ? profilePrimary
@@ -101,7 +109,7 @@ export class ImapCacheService {
     folder: string,
     uid: string | number,
   ): Promise<any | undefined> {
-    const key = `body:${email.toLowerCase()}:${folder.toLowerCase()}:${uid}`;
+    const key = `body:${email.toLowerCase()}:${folderKey(folder)}:${uid}`;
     return this.engine.get(key);
   }
 
@@ -112,7 +120,7 @@ export class ImapCacheService {
     bodyData: any,
     ttlSeconds = 600,
   ): Promise<void> {
-    const key = `body:${email.toLowerCase()}:${folder.toLowerCase()}:${uid}`;
+    const key = `body:${email.toLowerCase()}:${folderKey(folder)}:${uid}`;
     await this.engine.set(key, bodyData, ttlSeconds);
   }
 
@@ -122,10 +130,10 @@ export class ImapCacheService {
     uid?: string | number,
   ): Promise<void> {
     if (folder && uid !== undefined) {
-      const key = `body:${email.toLowerCase()}:${folder.toLowerCase()}:${uid}`;
+      const key = `body:${email.toLowerCase()}:${folderKey(folder)}:${uid}`;
       await this.engine.delete(key);
     } else if (folder) {
-      const prefix = `body:${email.toLowerCase()}:${folder.toLowerCase()}:`;
+      const prefix = `body:${email.toLowerCase()}:${folderKey(folder)}:`;
       await this.engine.deletePrefix(prefix);
     } else {
       const prefix = `body:${email.toLowerCase()}:`;
@@ -136,7 +144,7 @@ export class ImapCacheService {
   // ── Quota ──
 
   async getQuota(email: string, folder = "INBOX"): Promise<any | undefined> {
-    const key = `quota:${email.toLowerCase()}:${folder.toLowerCase()}`;
+    const key = `quota:${email.toLowerCase()}:${folderKey(folder)}`;
     return this.engine.get(key);
   }
 
@@ -146,7 +154,7 @@ export class ImapCacheService {
     quotaData: any,
     ttlSeconds = 60,
   ): Promise<void> {
-    const key = `quota:${email.toLowerCase()}:${folder.toLowerCase()}`;
+    const key = `quota:${email.toLowerCase()}:${folderKey(folder)}`;
     await this.engine.set(key, quotaData, ttlSeconds);
   }
 

@@ -147,6 +147,33 @@ export class RedisCacheEngine implements ICacheEngine {
 		}
 	}
 
+	async setIfAbsent<T = any>(
+		key: string,
+		value: T,
+		ttlSeconds?: number,
+	): Promise<boolean> {
+		try {
+			if (!this.isConnected && !this.client.isOpen) {
+				const connected = await this.ensureConnected();
+				if (!connected) return false;
+			}
+			const serialized =
+				typeof value === "string" ? value : JSON.stringify(value);
+			const ttl = ttlSeconds ?? this.defaultTtlSeconds;
+			const stored = await this.client.set(
+				this.prefixedKey(key),
+				serialized,
+				ttl > 0 ? { NX: true, EX: ttl } : { NX: true },
+			);
+			return stored === "OK";
+		} catch (error: any) {
+			Logging.dev(
+				`[RedisCacheEngine] setIfAbsent("${key}") failed: ${error?.message || error}`,
+			);
+			return false;
+		}
+	}
+
 	async has(key: string): Promise<boolean> {
 		try {
 			if (!this.isConnected && !this.client.isOpen) {

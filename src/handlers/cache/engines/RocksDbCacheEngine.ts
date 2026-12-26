@@ -16,6 +16,8 @@ export interface RocksDbEngineOptions {
 	compactionThresholdBytes?: number;
 	/** Background sweep interval in ms */
 	sweepIntervalMs?: number;
+	/** Most keys held in memory; the least recently written are evicted past it */
+	maxKeys?: number;
 }
 
 interface WalRecord<T = any> {
@@ -41,6 +43,9 @@ export class RocksDbCacheEngine implements ICacheEngine {
 	private readonly sstFilePath: string;
 	private readonly defaultTtlMs: number;
 	private readonly compactionThresholdBytes: number;
+	private readonly maxKeys: number;
+	/** Bytes appended to the WAL since it was last truncated (avoids a stat per write). */
+	private walBytes = 0;
 
 	// In-memory Memtable for O(1) lookups
 	private readonly memtable = new Map<string, CacheEntryMetadata<any>>();
@@ -59,6 +64,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 		this.defaultTtlMs = (options.defaultTtlSeconds ?? 300) * 1000;
 		this.compactionThresholdBytes =
 			options.compactionThresholdBytes ?? 5 * 1024 * 1024; // 5MB
+		this.maxKeys = options.maxKeys ?? 5000;
 
 		this.initStorage(options.sweepIntervalMs ?? 60 * 1000);
 	}
@@ -77,6 +83,12 @@ export class RocksDbCacheEngine implements ICacheEngine {
 
 			// 3. Open WAL file descriptor for appending mutations
 			this.walFd = fs.openSync(this.walFilePath, "a");
+			try {
+				this.walBytes = fs.statSync(this.walFilePath).size;
+			} catch {
+				this.walBytes = 0;
+			}
+			this.evictOverflow();
 
 			// 4. Background sweep for expired keys
 			if (sweepIntervalMs > 0) {
@@ -169,6 +181,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 		try {
 			const line = `${JSON.stringify(record)}\n`;
 			fs.writeSync(this.walFd, line);
+			this.walBytes += Buffer.byteLength(line);
 
 			// Check if compaction should run asynchronously
 			this.checkCompaction();
@@ -183,13 +196,8 @@ export class RocksDbCacheEngine implements ICacheEngine {
 	private checkCompaction(): void {
 		if (this.isCompacting) return;
 
-		try {
-			const stats = fs.statSync(this.walFilePath);
-			if (stats.size > this.compactionThresholdBytes) {
-				setImmediate(() => this.compact());
-			}
-		} catch {
-			// Ignore stat error
+		if (this.walBytes > this.compactionThresholdBytes) {
+			setImmediate(() => this.compact());
 		}
 	}
 
@@ -227,6 +235,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 			// Truncate WAL file
 			fs.writeFileSync(this.walFilePath, "", "utf8");
 			this.walFd = fs.openSync(this.walFilePath, "a");
+			this.walBytes = 0;
 
 			Logging.dev(
 				`[RocksDbCacheEngine] SSTable compaction completed. Active keys: ${this.memtable.size}`,
@@ -267,7 +276,10 @@ export class RocksDbCacheEngine implements ICacheEngine {
 			createdAt: now,
 		};
 
+		// Re-insert so Map order tracks recency of writes, then cap the size.
+		this.memtable.delete(key);
 		this.memtable.set(key, entry);
+		this.evictOverflow();
 
 		this.appendWal({
 			key,
@@ -275,6 +287,20 @@ export class RocksDbCacheEngine implements ICacheEngine {
 			expiresAt: entry.expiresAt,
 			createdAt: entry.createdAt,
 		});
+	}
+
+	async setIfAbsent<T = any>(
+		key: string,
+		value: T,
+		ttlSeconds?: number,
+	): Promise<boolean> {
+		// No await between the check and the write, so this is atomic in-process.
+		const current = this.memtable.get(key);
+		if (current && Date.now() <= current.expiresAt) {
+			return false;
+		}
+		await this.set(key, value, ttlSeconds);
+		return true;
 	}
 
 	async has(key: string): Promise<boolean> {
@@ -333,6 +359,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 				fs.writeFileSync(this.sstFilePath, "{}", "utf8");
 			}
 			this.walFd = fs.openSync(this.walFilePath, "a");
+			this.walBytes = 0;
 		} catch (error: any) {
 			Logging.dev(`[RocksDbCacheEngine] clear() error: ${error?.message}`);
 		}
@@ -352,6 +379,17 @@ export class RocksDbCacheEngine implements ICacheEngine {
 				fs.closeSync(this.walFd);
 			} catch {}
 			this.walFd = null;
+		}
+	}
+
+	/** Drop the oldest-written keys until the memtable is within maxKeys. */
+	private evictOverflow(): void {
+		while (this.memtable.size > this.maxKeys) {
+			const oldest = this.memtable.keys().next().value;
+			if (oldest === undefined) {
+				return;
+			}
+			this.memtable.delete(oldest);
 		}
 	}
 

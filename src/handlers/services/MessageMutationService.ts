@@ -47,6 +47,9 @@ export interface MutationResult {
 
 const unique = <T>(items: T[]) => Array.from(new Set(items));
 
+/** settledAt entries older than this can no longer affect isBusy() and are dropped. */
+const SETTLED_RETENTION_MS = 10 * 60 * 1000;
+
 export class MessageMutationService {
 	private readonly active = new Map<string, number>();
 	private readonly settledAt = new Map<string, number>();
@@ -83,6 +86,16 @@ export class MessageMutationService {
 					this.active.set(key, remaining);
 				}
 				this.settledAt.set(key, Date.now());
+			}
+			this.pruneSettled();
+		}
+	}
+
+	private pruneSettled() {
+		const cutoff = Date.now() - SETTLED_RETENTION_MS;
+		for (const [key, at] of this.settledAt) {
+			if (at < cutoff) {
+				this.settledAt.delete(key);
 			}
 		}
 	}
