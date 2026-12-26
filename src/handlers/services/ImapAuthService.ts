@@ -862,6 +862,8 @@ export class ImapAuthService {
         smtpSecurity: user.smtp_secure ? "SslOnConnect" : "StartTls",
         isDefault: true,
         requiresSignIn: !user.imap_configured,
+        // False when setup finished in read-only IMAP mode (SMTP timed out); the web app offers to enable it.
+        smtpConfigured: Boolean(user.smtp_configured),
       };
 
       return sendSuccess(res, [account]);
