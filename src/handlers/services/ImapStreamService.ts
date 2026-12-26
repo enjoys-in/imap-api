@@ -14,6 +14,8 @@ import { watchConfig } from "./watchConfig";
 export { ImapStreamEvent };
 
 const SYNC_DEBOUNCE_MS = 60;
+const STREAM_RETRY_MS = 5_000;
+const STREAM_FAILURE_RETRY_MS = 30_000;
 
 export class ImapStreamService {
 	/**
@@ -33,6 +35,8 @@ export class ImapStreamService {
 		res.setHeader("Connection", "keep-alive");
 		res.setHeader("X-Accel-Buffering", "no");
 		res.flushHeaders?.();
+		// EventSource reconnect delay; the browser's default is about 3 s.
+		res.write(`retry: ${STREAM_RETRY_MS}\n\n`);
 
 		const sendEvent = (event: ImapStreamEvent | string, data: any) => {
 			if (!res.writableEnded) {
@@ -60,7 +64,11 @@ export class ImapStreamService {
 			sendEvent(ImapStreamEvent.WARNING, {
 				message: `IMAP connection failed: ${formatImapError(error)}`,
 				retry: true,
+				retryAfterMs: STREAM_FAILURE_RETRY_MS,
 			});
+			// Back off: the mail server is unreachable or rejected the login,
+			// so reconnecting every few seconds would only hammer it.
+			res.write(`retry: ${STREAM_FAILURE_RETRY_MS}\n\n`);
 			res.end();
 			return;
 		}
