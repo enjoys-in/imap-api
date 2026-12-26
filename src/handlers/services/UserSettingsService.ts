@@ -1,6 +1,10 @@
 import { UserSettingsEntity } from "@/factory/entities";
 import { InjectRepository } from "@/factory/typeorm";
 import type { Request, Response } from "express";
+import {
+	cleanInboxTabSettings,
+	type InboxTabSettings,
+} from "../helpers/inboxTabs.helper";
 import { requireIdentity } from "../helpers/mailbox.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
 import { isFilterSection } from "./mailFilters/FilterSettingsStore";
@@ -11,6 +15,8 @@ import { filterSettingsService } from "./mailFilters/FilterSettingsService";
  * Each section has a fixed shape: unknown keys are dropped and values are
  * type-checked, so the table cannot become a free-form dump.
  */
+
+const INBOX_TABS_SECTION = "inbox-tabs";
 
 type FieldType = "string" | "boolean" | "number";
 type Shape = Record<string, { type: FieldType; max?: number; oneOf?: string[] }>;
@@ -94,7 +100,7 @@ export class UserSettingsService {
 	private async write(
 		connectionId: number,
 		section: string,
-		data: Record<string, unknown> | unknown[],
+		data: Record<string, unknown> | unknown[] | InboxTabSettings,
 	) {
 		await this.repo.upsert({ connection_id: connectionId, section, data: data as never }, [
 			"connection_id",
@@ -110,6 +116,9 @@ export class UserSettingsService {
 			// rules, junk, screener, muted and the combined "filters" view.
 			if (isFilterSection(section) || section === "filters") {
 				return filterSettingsService.get(req, res, section);
+			}
+			if (section === INBOX_TABS_SECTION) {
+				return sendSuccess(res, (await this.read(connectionId, section)) ?? null);
 			}
 			if (section !== "general" && section !== "mail") {
 				return sendError(res, "Unknown settings section", undefined, 404);
@@ -128,6 +137,11 @@ export class UserSettingsService {
 			const section = String(req.params?.section ?? "");
 			if (isFilterSection(section)) {
 				return filterSettingsService.update(req, res, section);
+			}
+			if (section === INBOX_TABS_SECTION) {
+				const settings = cleanInboxTabSettings(req.body);
+				await this.write(connectionId, section, settings);
+				return sendSuccess(res, settings, "Settings saved");
 			}
 			if (section !== "general" && section !== "mail") {
 				return sendError(res, "Unknown settings section", undefined, 404);
