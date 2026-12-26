@@ -61,6 +61,43 @@ type FlagAction = (
 
 const BULK_FLAG_THRESHOLD = 100;
 
+/** Standard IMAP4rev1 SEARCH keys (RFC 3501 6.4.4) a client may send as an object. */
+const PORTABLE_SEARCH_KEYS = new Set([
+	"all", "seen", "answered", "flagged", "deleted", "draft", "new", "old", "recent",
+	"from", "to", "cc", "bcc", "subject", "body", "text", "keyword", "unKeyword",
+	"header", "since", "before", "on", "sentBefore", "sentOn", "sentSince",
+	"larger", "smaller", "uid", "not", "or",
+]);
+const DATE_SEARCH_KEYS = new Set(["since", "before", "on", "sentBefore", "sentOn", "sentSince"]);
+
+/**
+ * Keep only portable search keys (no Gmail-only gmraw/threadId/emailId, no
+ * modseq unless the client asks for it on a CONDSTORE server) and turn
+ * date strings into Dates, dropping invalid ones.
+ */
+function portableSearch(query: Record<string, unknown>, depth = 0): Record<string, unknown> {
+	const clean: Record<string, unknown> = {};
+	if (depth > 4) return clean;
+	for (const [key, value] of Object.entries(query)) {
+		if (!PORTABLE_SEARCH_KEYS.has(key) || value === undefined || value === null) {
+			continue;
+		}
+		if (DATE_SEARCH_KEYS.has(key)) {
+			const date = new Date(value as string);
+			if (!Number.isNaN(date.getTime())) clean[key] = date;
+		} else if (key === "not" && typeof value === "object") {
+			clean.not = portableSearch(value as Record<string, unknown>, depth + 1);
+		} else if (key === "or" && Array.isArray(value)) {
+			clean.or = value
+				.filter((part) => part && typeof part === "object")
+				.map((part) => portableSearch(part as Record<string, unknown>, depth + 1));
+		} else {
+			clean[key] = value;
+		}
+	}
+	return clean;
+}
+
 const FLAGGED = ["\\Flagged"];
 
 const BULK_FLAG_JOBS: Record<string, ImapJobType | undefined> = {
@@ -383,7 +420,10 @@ export class ImapEmailService {
 				filterAttachment = !!parsed.hasAttachment;
 				filterFileName = parsed.fileName;
 			} else if (typeof rawQuery === "object") {
-				imapSearchQuery = rawQuery;
+				imapSearchQuery = portableSearch(rawQuery);
+				if (Object.keys(imapSearchQuery).length === 0) {
+					imapSearchQuery = { all: true };
+				}
 				if (rawQuery.hasAttachment) filterAttachment = true;
 				if (rawQuery.fileName)
 					filterFileName = String(rawQuery.fileName).toLowerCase();
@@ -391,7 +431,10 @@ export class ImapEmailService {
 				imapSearchQuery = { text: String(rawQuery) };
 			}
 
-			const limit = Number(req.query?.limit || req.body?.limit || 50);
+			const limit = Math.min(
+				500,
+				Math.max(1, Math.floor(Number(req.query?.limit || req.body?.limit) || 50)),
+			);
 			const foundUids = await imapService.searchMessages(
 				mailbox.path,
 				imapSearchQuery,
@@ -455,8 +498,8 @@ export class ImapEmailService {
 				connectionId,
 			);
 			const mailbox = await resolveMailbox(connectionId, req.query?.folder);
-			const uid = req.query?.uid as string;
-			if (!uid) throw new Error("uid is required");
+			const uid = String(req.query?.uid ?? "").replace(/^msg-/, "");
+			if (!/^\d+$/.test(uid)) throw new Error("A numeric uid is required");
 
 			const keysParam = req.query?.keys as string | undefined;
 			const headerKeys = keysParam

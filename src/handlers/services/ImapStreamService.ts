@@ -1,14 +1,14 @@
 import { Logging } from "@/logs";
 import type { Request, Response } from "express";
-import { ImapFactory } from "../factory/ImapFactory";
 import { formatImapError } from "../helpers/error.helper";
+import { getAuthenticatedImapService } from "../helpers/session.helper";
+import type { ImapService } from "./ImapService";
 import { folderWatcher } from "./FolderWatcher";
 import { imapEventHub } from "./ImapEventHub";
 import { ImapStreamEvent } from "./ImapStreamEvent";
 import { messageSyncService } from "./MessageSyncService";
 import { streamPresence } from "./StreamPresence";
 import { announceSync } from "./SyncAnnouncer";
-import { vacationSenderService } from "./VacationSenderService";
 import { watchConfig } from "./watchConfig";
 
 export { ImapStreamEvent };
@@ -24,16 +24,14 @@ export class ImapStreamService {
 	 * All event listeners attached to the underlying IMAP client are strictly
 	 * unregistered when the HTTP request disconnects, and keep-alive timers are cleared.
 	 */
-	streamEvents(req: Request, res: Response): void {
+	async streamEvents(req: Request, res: Response): Promise<void> {
 		const userEmail = req.user?.email as string;
 		const userMid = req.user?.uid || (req.user as any)?.mid;
-		const imapService =
-			(userMid ? ImapFactory.getInstance(userMid) : null) ||
-			ImapFactory.getInstance(userEmail);
 
 		res.setHeader("Content-Type", "text/event-stream");
 		res.setHeader("Cache-Control", "no-cache");
 		res.setHeader("Connection", "keep-alive");
+		res.setHeader("X-Accel-Buffering", "no");
 		res.flushHeaders?.();
 
 		const sendEvent = (event: ImapStreamEvent | string, data: any) => {
@@ -47,12 +45,26 @@ export class ImapStreamService {
 			time: new Date().toISOString(),
 		});
 
-		if (!imapService || !userMid) {
+		if (!userEmail || !userMid) {
+			sendEvent(ImapStreamEvent.WARNING, { message: "Login required" });
+			res.end();
+			return;
+		}
+
+		// After a restart or idle eviction there is no live session yet:
+		// connect from the stored account instead of leaving a dead stream.
+		let imapService: ImapService;
+		try {
+			imapService = await getAuthenticatedImapService(userEmail, userMid);
+		} catch (error) {
 			sendEvent(ImapStreamEvent.WARNING, {
-				message: !imapService
-					? "IMAP connection not yet initialized"
-					: "Login required",
+				message: `IMAP connection failed: ${formatImapError(error)}`,
+				retry: true,
 			});
+			res.end();
+			return;
+		}
+		if (res.writableEnded || req.destroyed) {
 			return;
 		}
 
@@ -114,17 +126,9 @@ export class ImapStreamService {
 			count: number;
 			prevCount: number;
 		}) => {
-			const path = data?.path || "INBOX";
-			scheduleSync(path);
-
-			if (data && data.count > (data.prevCount ?? 0)) {
-				void vacationSenderService.handleArrival(
-					imapService,
-					userEmail,
-					path,
-					data.count,
-				);
-			}
+			// The sync reports new UIDs through messageSyncService.onArrivals,
+			// which also drives the vacation responder.
+			scheduleSync(data?.path || "INBOX");
 		};
 		const onExpunged = (data: { path: string }) => {
 			scheduleSync(data?.path || "INBOX");

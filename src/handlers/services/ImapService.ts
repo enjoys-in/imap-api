@@ -14,6 +14,7 @@ import {
 	type SearchObject,
 } from "imapflow";
 import { type ParsedMail, simpleParser } from "mailparser";
+import { EventEmitter } from "node:events";
 import type { Readable } from "node:stream";
 import {
 	CapabilityManager,
@@ -31,6 +32,9 @@ const MESSAGE_QUERY: FetchQueryObject = {
 };
 
 const UID_BATCH = 500;
+
+/** Server events re-emitted by ImapService so listeners survive reconnects. */
+const FORWARDED_EVENTS = ["exists", "expunge", "flags", "close", "error"] as const;
 
 export interface FolderStatus {
 	box: ListResponse;
@@ -107,6 +111,18 @@ export function toEmailSummary(message: FetchMessageObject) {
 }
 
 export type EmailSummary = ReturnType<typeof toEmailSummary>;
+/**
+ * Key for a per-folder result map: the folder name, as clients expect, or
+ * the full path when another folder already uses that name (Archive/2023
+ * vs Projects/2023), so neither overwrites the other.
+ */
+export function folderResultKey(
+	results: Record<string, unknown>,
+	box: { name: string; path: string },
+): string {
+	return box.name in results ? box.path : box.name;
+}
+
 
 export interface MailboxSession {
 	info: {
@@ -124,10 +140,55 @@ export class ImapService {
 	private client!: ImapFlow;
 	private _capabilities!: CapabilityManager;
 	private config: ImapConfig;
+	/**
+	 * Listeners (SSE streams, watchers) attach here, not to the ImapFlow
+	 * client: a reconnect replaces the client, and listeners attached to the
+	 * old one would silently stop receiving events.
+	 */
+	private readonly events = new EventEmitter();
 
 	constructor(config: ImapConfig) {
 		this.config = config;
+		this.events.setMaxListeners(0);
+		// An "error" event without a listener would throw; keep a no-op sink.
+		this.events.on("error", () => {});
 		this.initClient();
+	}
+
+	/** True when `config` is the same login on the same server (secret ignored). */
+	isSameAccount(config: ImapConfig): boolean {
+		return (
+			String(this.config.imap_host).toLowerCase() ===
+				String(config.imap_host).toLowerCase() &&
+			Number(this.config.imap_port) === Number(config.imap_port) &&
+			this.config.imap_username === config.imap_username
+		);
+	}
+
+	/** True when `config` points at the same account with the same secret. */
+	matches(config: ImapConfig): boolean {
+		return (
+			this.config.imap_host === config.imap_host &&
+			Number(this.config.imap_port) === Number(config.imap_port) &&
+			Boolean(this.config.imap_secure) === Boolean(config.imap_secure) &&
+			this.config.imap_username === config.imap_username &&
+			this.config.imap_password === config.imap_password
+		);
+	}
+
+	/**
+	 * Adopt new connection settings (password or host changed). The current
+	 * socket is closed so the next authenticate() reconnects with them;
+	 * registered listeners are kept.
+	 */
+	updateConfig(config: ImapConfig): void {
+		if (this.matches(config)) {
+			return;
+		}
+		this.config = config;
+		try {
+			this.client.close();
+		} catch (_) {}
 	}
 
 	/**
@@ -143,23 +204,36 @@ export class ImapService {
 				}
 			} catch (_) {}
 		}
-		this.client = new ImapFlow({
+		const client = new ImapFlow({
 			host: this.config.imap_host,
-			port: this.config.imap_port,
+			port: Number(this.config.imap_port),
 			logger: false,
 			secure: !!this.config?.imap_secure,
 			auth: {
 				user: this.config.imap_username,
 				pass: this.config.imap_password,
 			},
+			tls: { servername: this.config.imap_host },
+			connectionTimeout: 30_000,
+			greetingTimeout: 16_000,
+			socketTimeout: 5 * 60_000,
 		});
+		this.client = client;
 
 		// Attach default error handler so socket errors on idle connections don't crash the process
-		this.client.on("error", (err) => {
+		client.on("error", (err) => {
 			Logging.dev(
 				`[ImapFlow] Connection error for ${this.config.imap_username}: ${err?.message || err}`,
 			);
 		});
+		for (const name of FORWARDED_EVENTS) {
+			(client as unknown as EventEmitter).on(name, (...args: unknown[]) => {
+				// Ignore late events from a client that has been replaced.
+				if (this.client === client) {
+					this.events.emit(name, ...args);
+				}
+			});
+		}
 
 		this._capabilities = new CapabilityManager(this.client);
 	}
@@ -191,14 +265,24 @@ export class ImapService {
 		if (this.isConnected()) {
 			return;
 		}
+		// Concurrent callers share one in-flight connect. Without this, a second
+		// caller would replace the client that the first is still connecting,
+		// leaking its socket.
+		this.connecting ??= this.connectFresh().finally(() => {
+			this.connecting = undefined;
+		});
+		return this.connecting;
+	}
 
+	private connecting?: Promise<void>;
+
+	private async connectFresh() {
 		// ImapFlow strictly prohibits re-using an instance once connect() has been called.
 		// If connect was previously called or client is not usable, create a fresh ImapFlow instance:
 		if ((this.client as any)?._connectCalled || !this.client.usable) {
 			this.initClient();
 		}
 
-		// ImapFlow populates greeting caps during connect — snapshot them as "pre-login"
 		await this.client.connect();
 
 		// After connect() completes, the client is already authenticated.
@@ -242,7 +326,13 @@ export class ImapService {
 		return !flags.includes("\\noselect") && !flags.includes("\\nonexistent");
 	}
 	async openedMailbox(mailbox = "INBOX") {
-		return this.client.mailboxOpen(mailbox);
+		return this.inMailbox(mailbox, async (client) => {
+			const opened = client.mailbox;
+			if (!opened || typeof opened !== "object") {
+				throw new Error(`Could not open "${mailbox}"`);
+			}
+			return opened;
+		});
 	}
 	async globalSync(email: string) {
 		const emails: any = {};
@@ -252,7 +342,7 @@ export class ImapService {
 		const mailboxList = await this.listMailboxes();
 		for (const mailbox of mailboxList) {
 			if (!this.isSelectable(mailbox)) {
-				emails[mailbox.name] = {
+				emails[folderResultKey(emails, mailbox)] = {
 					info: mailbox,
 					totalCount: 0,
 					uidNext: null,
@@ -263,13 +353,11 @@ export class ImapService {
 				continue;
 			}
 			const data = await this.selectMailbox(mailbox.path);
-			const searchResult =
-				data.totalCount > 0 ? await this.listUnseenOnly() : [];
-			emails[mailbox.name] = {
+			emails[folderResultKey(emails, mailbox)] = {
 				info: mailbox,
 				totalCount: data.totalCount,
 				uidNext: data.uidNext,
-				unreadCount: Array.isArray(searchResult) ? searchResult.length : 0,
+				unreadCount: data.unseenCount,
 				emails: data.emails.reverse(),
 				hasMore: data.hasMore,
 			};
@@ -335,8 +423,20 @@ export class ImapService {
 		return this.selectMailbox(mailbox);
 	}
 	async synceSingleFolder(mailbox = "INBOX") {
-		const emails = await this.openedMailbox(mailbox);
-		const unseenCount = await this.listUnseenOnly();
+		const { emails, unseenCount } = await this.inMailbox(
+			mailbox,
+			async (client) => {
+				const opened = client.mailbox;
+				if (!opened || typeof opened !== "object") {
+					throw new Error(`Could not open "${mailbox}"`);
+				}
+				const unseen =
+					opened.exists > 0
+						? await client.search({ seen: false }, { uid: true })
+						: [];
+				return { emails: opened, unseenCount: unseen };
+			},
+		);
 		return {
 			path: emails.path,
 			name: mailbox,
@@ -355,48 +455,53 @@ export class ImapService {
 		};
 	}
 	async selectMailbox(mailbox = "INBOX", offset = 0, limit = 50) {
-		const {
-			exists: totalCount,
-			uidNext,
-			uidValidity,
-			flags,
-		} = await this.client.mailboxOpen(mailbox);
-		const emails: EmailSummary[] = [];
-
 		const skip = Math.max(0, Math.floor(Number(offset) || 0));
 		const size = Math.max(1, Math.floor(Number(limit) || 50));
-		const endSeq = totalCount - skip;
 
-		if (endSeq < 1) {
+		// Everything runs under one lock: on the shared per-user connection a
+		// concurrent request could otherwise SELECT another folder in between.
+		return this.inMailbox(mailbox, async (client) => {
+			const opened = client.mailbox;
+			if (!opened || typeof opened !== "object") {
+				throw new Error(`Could not open "${mailbox}"`);
+			}
+			const { exists: totalCount, uidNext, uidValidity, flags } = opened;
+			const emails: EmailSummary[] = [];
+			const endSeq = totalCount - skip;
+			const unseen =
+				totalCount > 0 ? await client.search({ seen: false }, { uid: true }) : [];
+			const unseenCount = Array.isArray(unseen) ? unseen.length : 0;
+
+			if (endSeq < 1) {
+				return {
+					emails,
+					totalCount,
+					unseenCount,
+					hasMore: false,
+					uidNext,
+					uidValidity,
+					flags,
+				};
+			}
+
+			const startSeq = Math.max(endSeq - size + 1, 1);
+			for await (const message of client.fetch(
+				`${startSeq}:${endSeq}`,
+				MESSAGE_QUERY,
+			)) {
+				emails.push(toEmailSummary(message));
+			}
+
 			return {
 				emails,
 				totalCount,
-				hasMore: false,
+				unseenCount,
+				hasMore: startSeq > 1,
 				uidNext,
 				uidValidity,
 				flags,
 			};
-		}
-
-		const startSeq = Math.max(endSeq - size + 1, 1);
-		const range = `${startSeq}:${endSeq}`;
-		const lock = await this.client.getMailboxLock(mailbox, {});
-		try {
-			for await (const message of this.client.fetch(range, MESSAGE_QUERY)) {
-				emails.push(toEmailSummary(message));
-			}
-		} finally {
-			lock.release();
-		}
-
-		return {
-			emails,
-			totalCount,
-			hasMore: startSeq > 1,
-			uidNext,
-			uidValidity,
-			flags,
-		};
+		});
 	}
 	async withMailbox<T>(
 		path: string,
@@ -404,7 +509,10 @@ export class ImapService {
 	): Promise<T> {
 		const lock = await this.client.getMailboxLock(path, {});
 		try {
-			const opened = await this.client.mailboxOpen(path);
+			const opened = this.client.mailbox;
+			if (!opened || typeof opened !== "object") {
+				throw new Error(`Could not open "${path}"`);
+			}
 			return await run({
 				info: {
 					exists: opened.exists,
@@ -512,19 +620,21 @@ export class ImapService {
 	}
 
 	async fetchMessages(mailbox = "INBOX") {
-		const opened = await this.client.mailboxOpen(mailbox);
-		const messages: FetchMessageObject[] = [];
-		if (!opened.exists) {
+		return this.inMailbox(mailbox, async (client) => {
+			const messages: FetchMessageObject[] = [];
+			const opened = client.mailbox;
+			if (!opened || typeof opened !== "object" || !opened.exists) {
+				return messages;
+			}
+			for await (const msg of client.fetch("1:*", {
+				envelope: true,
+				uid: true,
+				flags: true,
+			})) {
+				messages.push(msg);
+			}
 			return messages;
-		}
-		for await (const msg of this.client.fetch("1:*", {
-			envelope: true,
-			uid: true,
-			flags: true,
-		})) {
-			messages.push(msg);
-		}
-		return messages;
+		});
 	}
 	async fetchMessage(mailbox: string, uid: number) {
 		const lock = await this.client.getMailboxLock(mailbox, {});
@@ -553,11 +663,13 @@ export class ImapService {
 			if (is_parsed) {
 				return await simpleParser(source.content);
 			}
-			let raw = "";
+			// Collect bytes first: decoding chunk by chunk splits multi-byte
+			// characters that straddle a chunk boundary.
+			const chunks: Buffer[] = [];
 			for await (const chunk of source.content) {
-				raw += chunk.toString();
+				chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
 			}
-			return raw;
+			return Buffer.concat(chunks).toString("utf8");
 		} finally {
 			lock.release();
 		}
@@ -567,14 +679,15 @@ export class ImapService {
 		uid: string,
 		headerKeys?: string[],
 	) {
-		await this.client.mailboxOpen(mailbox);
-		const msg = await this.client.fetchOne(
-			uid,
-			{
-				uid: true,
-				headers: headerKeys ?? true,
-			},
-			{ uid: true },
+		const msg = await this.inMailbox(mailbox, (client) =>
+			client.fetchOne(
+				uid,
+				{
+					uid: true,
+					headers: headerKeys ?? true,
+				},
+				{ uid: true },
+			),
 		);
 		if (!msg) return null;
 		return {
@@ -618,8 +731,9 @@ export class ImapService {
 		uid: string,
 		partIds: string[],
 	) {
-		await this.client.mailboxOpen(mailbox);
-		return this.client.downloadMany(uid, partIds, { uid: true });
+		return this.inMailbox(mailbox, (client) =>
+			client.downloadMany(uid, partIds, { uid: true }),
+		);
 	}
 
 	/**
@@ -637,8 +751,9 @@ export class ImapService {
 		query: SearchObject,
 		useUid = true,
 	): Promise<number[] | false> {
-		await this.client.mailboxOpen(mailbox);
-		return this.client.search(query, { uid: useUid });
+		return this.inMailbox(mailbox, (client) =>
+			client.search(query, { uid: useUid }),
+		);
 	}
 
 	/**
@@ -654,8 +769,9 @@ export class ImapService {
 			bodyStructure: true,
 		},
 	): Promise<FetchMessageObject[]> {
-		await this.client.mailboxOpen(mailbox);
-		return this.client.fetchAll(uids, query, { uid: true });
+		return this.inMailbox(mailbox, (client) =>
+			client.fetchAll(uids, query, { uid: true }),
+		);
 	}
 
 	/**
@@ -997,7 +1113,7 @@ export class ImapService {
 	onNewMessage(
 		handler: (data: { path: string; count: number; prevCount: number }) => void,
 	) {
-		this.client.on("exists", handler);
+		this.events.on("exists", handler);
 		return this;
 	}
 
@@ -1007,7 +1123,7 @@ export class ImapService {
 	offNewMessage(
 		handler: (data: { path: string; count: number; prevCount: number }) => void,
 	) {
-		this.client.off("exists", handler);
+		this.events.off("exists", handler);
 		return this;
 	}
 
@@ -1022,7 +1138,7 @@ export class ImapService {
 			vanished: boolean;
 		}) => void,
 	) {
-		this.client.on("expunge", handler);
+		this.events.on("expunge", handler);
 		return this;
 	}
 
@@ -1037,7 +1153,7 @@ export class ImapService {
 			vanished: boolean;
 		}) => void,
 	) {
-		this.client.off("expunge", handler);
+		this.events.off("expunge", handler);
 		return this;
 	}
 
@@ -1052,7 +1168,7 @@ export class ImapService {
 			flags: Set<string>;
 		}) => void,
 	) {
-		this.client.on("flags", handler);
+		this.events.on("flags", handler);
 		return this;
 	}
 
@@ -1067,7 +1183,7 @@ export class ImapService {
 			flags: Set<string>;
 		}) => void,
 	) {
-		this.client.off("flags", handler);
+		this.events.off("flags", handler);
 		return this;
 	}
 
@@ -1075,7 +1191,7 @@ export class ImapService {
 	 * Register a listener for connection close.
 	 */
 	onClose(handler: () => void) {
-		this.client.on("close", handler);
+		this.events.on("close", handler);
 		return this;
 	}
 
@@ -1083,7 +1199,7 @@ export class ImapService {
 	 * Remove a listener for connection close.
 	 */
 	offClose(handler: () => void) {
-		this.client.off("close", handler);
+		this.events.off("close", handler);
 		return this;
 	}
 
@@ -1091,7 +1207,7 @@ export class ImapService {
 	 * Register a listener for connection errors.
 	 */
 	onError(handler: (error: Error) => void) {
-		this.client.on("error", handler);
+		this.events.on("error", handler);
 		return this;
 	}
 
@@ -1099,7 +1215,7 @@ export class ImapService {
 	 * Remove a listener for connection errors.
 	 */
 	offError(handler: (error: Error) => void) {
-		this.client.off("error", handler);
+		this.events.off("error", handler);
 		return this;
 	}
 
@@ -1172,7 +1288,10 @@ export class ImapService {
 	 * Remove all event listeners to prevent memory leaks on cleanup.
 	 */
 	removeAllListeners() {
-		this.client.removeAllListeners();
+		for (const name of FORWARDED_EVENTS) {
+			this.events.removeAllListeners(name);
+		}
+		this.events.on("error", () => {});
 		return this;
 	}
 }

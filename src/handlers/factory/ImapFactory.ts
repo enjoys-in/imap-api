@@ -1,6 +1,6 @@
 import type { ImapConfig } from "@/utils/interfaces/imap.interface";
 import type { CapabilityManager } from "../services/CapabilityManager";
-import { ImapService } from "../services/ImapService";
+import { ImapService, folderResultKey } from "../services/ImapService";
 
 export class ImapFactory {
 	private static instances: Map<string, ImapService> = new Map();
@@ -13,12 +13,21 @@ export class ImapFactory {
 		const emailKey = useremail.toLowerCase();
 		const midKey = mid !== undefined && mid !== null ? `mid:${mid}` : null;
 
-		let service = ImapFactory.instances.get(emailKey);
-		if (!service && midKey) {
-			service = ImapFactory.instances.get(midKey);
+		// The account id is the reliable key. The login name alone is not: on
+		// Dovecot/Courier/Cyrus it is often a bare name ("admin") that exists on
+		// many servers, so an email-keyed hit is only reused for the same server.
+		let service = midKey ? ImapFactory.instances.get(midKey) : undefined;
+		if (!service) {
+			const byEmail = ImapFactory.instances.get(emailKey);
+			if (byEmail?.isSameAccount(config)) {
+				service = byEmail;
+			}
 		}
 
-		if (!service) {
+		if (service) {
+			// Password or host may have changed since the instance was created.
+			service.updateConfig(config);
+		} else {
 			service = new ImapService(config);
 		}
 
@@ -50,7 +59,7 @@ export class ImapFactory {
 		const mailboxList = await service.listMailboxes();
 		for (const mailbox of mailboxList) {
 			if (!service.isSelectable(mailbox)) {
-				emails[mailbox.name] = {
+				emails[folderResultKey(emails, mailbox)] = {
 					info: mailbox,
 					totalCount: 0,
 					unreadCount: 0,
@@ -60,12 +69,10 @@ export class ImapFactory {
 				continue;
 			}
 			const data = await service.selectMailbox(mailbox.path);
-			const searchResult =
-				data.totalCount > 0 ? await service.listUnseenOnly() : [];
-			emails[mailbox.name] = {
+			emails[folderResultKey(emails, mailbox)] = {
 				info: mailbox,
 				totalCount: data.totalCount,
-				unreadCount: Array.isArray(searchResult) ? searchResult.length : 0,
+				unreadCount: data.unseenCount,
 				emails: data.emails.reverse(),
 				hasMore: data.hasMore,
 			};

@@ -18,6 +18,7 @@ import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
 import { imapEventHub } from "./ImapEventHub";
+import { folderResultKey } from "./ImapService";
 import { ImapStreamEvent } from "./ImapStreamService";
 import { mailboxStorageService } from "./MailboxStorageService";
 import { messageSyncService } from "./MessageSyncService";
@@ -161,7 +162,7 @@ export class ImapMailboxService {
 
 		for (const [index, folder] of folders.entries()) {
 			if (!imapService.isSelectable(folder)) {
-				messages[folder.name] = {
+				messages[folderResultKey(messages, folder)] = {
 					info: folder,
 					totalCount: 0,
 					uidNext: null,
@@ -184,7 +185,7 @@ export class ImapMailboxService {
 				50,
 			);
 			added += delta.added.length;
-			messages[folder.name] = {
+			messages[folderResultKey(messages, folder)] = {
 				info: folder,
 				totalCount: delta.totalCount,
 				uidNext: delta.uidNext,
@@ -270,7 +271,18 @@ export class ImapMailboxService {
 	async handleMailboxOperations(req: Request, res: Response) {
 		try {
 			const userEmail = req.user?.email as string;
-			const imapService = await getAuthenticatedImapService(userEmail);
+			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const imapService = await getAuthenticatedImapService(userEmail, userMid);
+
+			// The folder list is served from the database first, so a structural
+			// change must be written there too, not only dropped from the cache.
+			const refreshFolders = async () => {
+				await imapCache.invalidateMailboxes(userEmail);
+				if (userMid) {
+					const boxes = await imapService.listMailboxes();
+					await mailboxStorageService.saveMailboxes(Number(userMid), boxes);
+				}
+			};
 
 			const type = req.query?.type as
 				| "create"
@@ -290,8 +302,8 @@ export class ImapMailboxService {
 
 			switch (type) {
 				case "create":
-					await imapService.createMailbox(body.mailbox);
-					await imapCache.invalidateMailboxes(userEmail);
+					result = await imapService.createMailbox(body.mailbox);
+					await refreshFolders();
 					break;
 				case "rename":
 					if (!body.targetMailbox) {
@@ -301,17 +313,19 @@ export class ImapMailboxService {
 						body.mailbox,
 						body.targetMailbox,
 					);
-					await imapCache.invalidateMailboxes(userEmail);
+					await refreshFolders();
 					break;
 				case "delete":
 					result = await imapService.deleteMailbox(body.mailbox);
-					await imapCache.invalidateMailboxes(userEmail);
+					await refreshFolders();
 					break;
 				case "subscribe":
 					result = await imapService.subscribeMailbox(body.mailbox);
+					await refreshFolders();
 					break;
 				case "unsubscribe":
 					result = await imapService.unsubscribeMailbox(body.mailbox);
+					await refreshFolders();
 					break;
 				case "status":
 					result = await imapService.getMailboxStatus(body.mailbox);
