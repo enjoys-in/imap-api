@@ -29,13 +29,13 @@ const SECRET_COLUMNS = [
 type SecretColumn = (typeof SECRET_COLUMNS)[number];
 
 /**
- * One row per login name: accounts are found by imap_username, so it must be
- * unique. Production enforces it case-insensitively (unique LOWER() index,
- * see the migration); this index keeps DEV schema sync in step.
+ * One row per login name, ignoring case: a unique index on
+ * LOWER(imap_username), created by the ImapHardening migration. TypeORM
+ * cannot map an expression index back to this entity, so schema sync must
+ * leave it alone (synchronize: false); otherwise every DEV boot would try to
+ * create it again and fail with "relation already exists".
  */
-@Index("UQ_email_connections_imap_username", ["imap_username"], {
-	unique: true,
-})
+@Index("UQ_email_connections_imap_username", { synchronize: false })
 @Entity("email_connections")
 export class ImapUsersEmailConnectionEntity {
 	@PrimaryGeneratedColumn()
