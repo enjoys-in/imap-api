@@ -88,6 +88,29 @@ async function testSmtp(body: Record<string, unknown>): Promise<TestResult> {
 	}
 }
 
+/** SMTP settings from `body`, with anything left out taken from the stored account. */
+function smtpWithStored(
+	account: ImapUsersEmailConnectionEntity,
+	body: Record<string, unknown>,
+) {
+	return {
+		imap_host: account.imap_host,
+		imap_username: account.imap_username,
+		smtp_host: text(body.smtp_host) || account.smtp_host,
+		smtp_port:
+			body.smtp_port !== undefined ? Number(body.smtp_port) : account.smtp_port,
+		smtp_secure:
+			body.smtp_secure !== undefined
+				? bool(body.smtp_secure)
+				: account.smtp_secure,
+		smtp_username: text(body.smtp_username) || account.smtp_username,
+		smtp_password:
+			typeof body.smtp_password === "string" && body.smtp_password
+				? body.smtp_password
+				: account.smtp_password,
+	};
+}
+
 /** `acc-12` or `12`; only the signed-in account may be changed. */
 function ownAccountId(req: Request): number {
 	const { connectionId } = requireIdentity(req);
@@ -107,7 +130,9 @@ export class ImapAccountService {
 
 	/**
 	 * POST /accounts/test: check IMAP and SMTP settings without saving them.
-	 * Body: the same fields as /validate. `skipSmtp: true` tests IMAP only.
+	 * Body: the same fields as /validate. `skipSmtp: true` tests IMAP only;
+	 * `smtpOnly: true` tests SMTP only, filling missing SMTP fields (such as
+	 * the password) from the signed-in account.
 	 */
 	async test(req: Request, res: Response) {
 		try {
@@ -118,14 +143,25 @@ export class ImapAccountService {
 				return sendError(res, "Too many connection tests. Wait a minute.", undefined, 429);
 			}
 			const body = (req.body ?? {}) as Record<string, unknown>;
+			const smtpOnly = bool(body.smtpOnly);
+			let smtpBody = body;
+			if (smtpOnly) {
+				const account = await this.accounts.findOne({
+					where: { id: connectionId },
+				});
+				if (!account)
+					return sendError(res, "Account not found", undefined, 404);
+				smtpBody = smtpWithStored(account, body);
+			}
 			const [imap, smtp] = await Promise.all([
-				testImap(body),
-				bool(body.skipSmtp) ? Promise.resolve(null) : testSmtp(body),
+				smtpOnly ? Promise.resolve(null) : testImap(body),
+				bool(body.skipSmtp) ? Promise.resolve(null) : testSmtp(smtpBody),
 			]);
+			const ok = (imap?.ok ?? true) && (smtp?.ok ?? true);
 			return sendSuccess(
 				res,
-				{ ok: imap.ok && (smtp?.ok ?? true), imap, smtp },
-				imap.ok && (smtp?.ok ?? true) ? "Connection works" : "Connection failed",
+				{ ok, imap, smtp },
+				ok ? "Connection works" : "Connection failed",
 			);
 		} catch (error) {
 			return sendError(res, error);
@@ -154,18 +190,7 @@ export class ImapAccountService {
 
 			const smtpKeys = ["smtp_host", "smtp_port", "smtp_secure", "smtp_username", "smtp_password"];
 			if (smtpKeys.some((key) => body[key] !== undefined)) {
-				const next = {
-					imap_host: account.imap_host,
-					imap_username: account.imap_username,
-					smtp_host: text(body.smtp_host) || account.smtp_host,
-					smtp_port: body.smtp_port !== undefined ? Number(body.smtp_port) : account.smtp_port,
-					smtp_secure: body.smtp_secure !== undefined ? bool(body.smtp_secure) : account.smtp_secure,
-					smtp_username: text(body.smtp_username) || account.smtp_username,
-					smtp_password:
-						typeof body.smtp_password === "string" && body.smtp_password
-							? body.smtp_password
-							: account.smtp_password,
-				};
+				const next = smtpWithStored(account, body);
 				const result = await testSmtp(next);
 				if (!result.ok) {
 					return sendError(res, `SMTP check failed: ${result.error}`, undefined, 400);

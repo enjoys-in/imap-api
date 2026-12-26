@@ -796,6 +796,37 @@ export class ImapService {
 	}
 
 	/**
+	 * The raw RFC 822 source of one message, byte for byte. The size is checked
+	 * first so a message larger than `maxBytes` is never pulled into memory.
+	 */
+	async fetchMessageSource(
+		mailbox: string,
+		uid: string,
+		maxBytes: number,
+	): Promise<Buffer> {
+		return this.inMailbox(mailbox, async (client) => {
+			const notFound = () =>
+				Object.assign(new Error(`Message ${uid} was not found in ${mailbox}`), {
+					status: 404,
+				});
+			const info = await client.fetchOne(uid, { uid: true, size: true }, { uid: true });
+			if (!info) throw notFound();
+			if ((info.size ?? 0) > maxBytes) {
+				const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
+				throw Object.assign(
+					new Error(
+						`This message is ${mb(info.size ?? 0)}; the source can only be shown for messages up to ${mb(maxBytes)}`,
+					),
+					{ status: 413 },
+				);
+			}
+			const message = await client.fetchOne(uid, { uid: true, source: true }, { uid: true });
+			if (!message || !message.source) throw notFound();
+			return message.source;
+		});
+	}
+
+	/**
 	 * Download multiple attachment parts at once.
 	 */
 	async downloadManyAttachments(

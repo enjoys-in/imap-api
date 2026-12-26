@@ -11,6 +11,7 @@ import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
 import { imapStreamService } from "../services/ImapStreamService";
 import { imapThreadService } from "../services/ImapThreadService";
+import { messageSourceService } from "../services/MessageSourceService";
 import { mcpTokenApiService } from "../services/McpTokenService";
 import { pushApiService } from "../services/PushApiService";
 import { userSettingsService } from "../services/UserSettingsService";
@@ -148,6 +149,10 @@ class ImapController {
 
 	async fetchHeaders(req: Request, res: Response) {
 		return imapEmailService.fetchHeaders(req, res);
+	}
+
+	async messageSource(req: Request, res: Response) {
+		return messageSourceService.getSource(req, res);
 	}
 
 	async downloadAttachment(req: Request, res: Response) {

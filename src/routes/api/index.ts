@@ -42,6 +42,7 @@ router.get("/sync-all", ImapController.syncCompleteMailbox);
 router.get("/search-emails", ImapController.searchEmails);
 router.post("/search-emails", ImapController.searchEmails);
 router.get("/fetch-headers", ImapController.fetchHeaders);
+router.get("/message-source", ImapController.messageSource);
 router.get("/download-attachment", ImapController.downloadAttachment);
 router.get("/mailbox-tree", ImapController.mailboxTree);
 router.post("/append-message", ImapController.appendMessage);
