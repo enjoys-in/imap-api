@@ -1,4 +1,6 @@
+import { Logging } from "@/logs";
 import type { Request, Response } from "express";
+import type { SearchObject } from "imapflow";
 import { imapCache } from "../cache/ImapCacheService";
 import {
 	PART_ID_PATTERN,
@@ -135,6 +137,95 @@ async function withAttachments(
 		if (matches) matching.add(message.uid);
 	}
 	return uids.filter((uid) => matching.has(uid));
+}
+
+const MAX_SEARCH_FOLDERS = 100;
+
+interface SearchCriteria {
+	query: SearchObject;
+	hasAttachment: boolean;
+	fileName?: string;
+}
+
+function readFolderPaths(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const paths = value.map((entry) => readText(entry)).filter(Boolean) as string[];
+	return [...new Set(paths)].slice(0, MAX_SEARCH_FOLDERS);
+}
+
+function readSearchCriteria(raw: unknown): SearchCriteria {
+	if (typeof raw === "string") {
+		const parsed = parseSearchQueryString(raw);
+		return {
+			query: parsed.imapQuery,
+			hasAttachment: Boolean(parsed.hasAttachment),
+			fileName: parsed.fileName,
+		};
+	}
+	if (raw && typeof raw === "object") {
+		const input = raw as Record<string, unknown>;
+		const query = portableSearch(input);
+		return {
+			query: Object.keys(query).length > 0 ? query : { all: true },
+			hasAttachment: Boolean(input.hasAttachment),
+			fileName: input.fileName ? String(input.fileName).toLowerCase() : undefined,
+		};
+	}
+	return { query: { text: String(raw) }, hasAttachment: false };
+}
+
+async function matchingUids(
+	imap: ImapService,
+	mailbox: ResolvedMailbox,
+	criteria: SearchCriteria,
+): Promise<number[]> {
+	const candidates = await imap.searchMessages(mailbox.path, criteria.query, true);
+	if (!Array.isArray(candidates)) return [];
+	return criteria.hasAttachment || criteria.fileName
+		? withAttachments(imap, mailbox, candidates, criteria.fileName)
+		: candidates;
+}
+
+export async function searchFolders(
+	imap: ImapService,
+	connectionId: number,
+	paths: string[],
+	criteria: SearchCriteria,
+	limit: number,
+	isAbandoned: () => boolean,
+) {
+	const emails: ReturnType<typeof enrichEmailList> = [];
+	const folders: string[] = [];
+	const failedFolders: string[] = [];
+	let totalCount = 0;
+	for (const path of paths) {
+		if (isAbandoned()) break;
+		try {
+			const mailbox = await resolveMailbox(connectionId, path);
+			const uids = await matchingUids(imap, mailbox, criteria);
+			totalCount += uids.length;
+			if (uids.length > 0) {
+				const newest = [...uids].sort((a, b) => b - a).slice(0, limit);
+				const messages = await imap.fetchDetailedMessagesByUids(mailbox.path, newest);
+				emails.push(
+					...enrichEmailList(
+						cleanBigIntJson(messages),
+						mailbox.path,
+						`acc-${connectionId}`,
+						mailbox.id ?? undefined,
+					).map((email) => ({ ...email, folder: path })),
+				);
+			}
+			folders.push(path);
+		} catch (error) {
+			Logging.dev(`Search skipped ${path}: ${error}`);
+			failedFolders.push(path);
+		}
+	}
+	if (folders.length === 0 && failedFolders.length > 0) {
+		throw new Error("None of the folders could be searched");
+	}
+	return { emails, totalCount, folders, failedFolders };
 }
 
 /** Fetch UIDs and return the summaries in exactly that order. */
@@ -581,13 +672,7 @@ export class ImapEmailService {
 				email,
 				connectionId,
 			);
-			const mailbox = await resolveMailbox(
-				connectionId,
-				req.body?.folder ??
-					req.query?.folder ??
-					req.body?.folderId ??
-					req.query?.folderId,
-			);
+			const folderPaths = readFolderPaths(req.body?.folders);
 
 			const rawQuery =
 				req.body?.query !== undefined
@@ -602,45 +687,31 @@ export class ImapEmailService {
 				return sendSuccess(res, { emails: [], totalCount: 0, uids: [] });
 			}
 
-			let imapSearchQuery: any;
-			let filterAttachment = false;
-			let filterFileName: string | undefined = undefined;
-
-			if (typeof rawQuery === "string") {
-				const parsed = parseSearchQueryString(rawQuery);
-				imapSearchQuery = parsed.imapQuery;
-				filterAttachment = !!parsed.hasAttachment;
-				filterFileName = parsed.fileName;
-			} else if (typeof rawQuery === "object") {
-				imapSearchQuery = portableSearch(rawQuery);
-				if (Object.keys(imapSearchQuery).length === 0) {
-					imapSearchQuery = { all: true };
-				}
-				if (rawQuery.hasAttachment) filterAttachment = true;
-				if (rawQuery.fileName)
-					filterFileName = String(rawQuery.fileName).toLowerCase();
-			} else {
-				imapSearchQuery = { text: String(rawQuery) };
-			}
-
+			const criteria = readSearchCriteria(rawQuery);
+			const imapSearchQuery = criteria.query;
 			const limit = Math.min(
 				500,
 				Math.max(1, Math.floor(Number(req.query?.limit || req.body?.limit) || 50)),
 			);
-			const candidates = await imapService.searchMessages(
-				mailbox.path,
-				imapSearchQuery,
-				true,
+			if (folderPaths.length > 0) {
+				const found = await searchFolders(
+					imapService,
+					connectionId,
+					folderPaths,
+					criteria,
+					limit,
+					() => res.destroyed,
+				);
+				return res.destroyed ? undefined : sendSuccess(res, found);
+			}
+			const mailbox = await resolveMailbox(
+				connectionId,
+				req.body?.folder ??
+					req.query?.folder ??
+					req.body?.folderId ??
+					req.query?.folderId,
 			);
-			const foundUids =
-				Array.isArray(candidates) && (filterAttachment || filterFileName)
-					? await withAttachments(
-							imapService,
-							mailbox,
-							candidates,
-							filterFileName,
-						)
-					: candidates;
+			const foundUids = await matchingUids(imapService, mailbox, criteria);
 
 			if (!foundUids || !Array.isArray(foundUids) || foundUids.length === 0) {
 				return sendSuccess(res, { emails: [], totalCount: 0, uids: [] });

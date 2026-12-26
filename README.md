@@ -67,6 +67,8 @@ message to use the provider button instead.
 - **Drafts.** `POST /drafts` saves a draft (same body as `send-email`; `to` and
   body may be empty) to the Drafts folder; `PUT /drafts/:uid` replaces one.
   `send-email` with `draftUid` removes the draft once the mail is sent.
+- **Searching several folders.** `POST /search-emails` with `folders: ["INBOX", …]` searches them all in one
+  request. Each email carries its `folder`; `folders` and `failedFolders` list what was and was not searched.
 - **Sorting.** `GET /emails` and `search-emails` take `sort=date|arrival|from|subject|size|to`
   and `order=asc|desc`, using server-side `SORT` (RFC 5256) when available.
 - **Replies.** `send-email` with `replyTo: { folder, uid, kind? }` (`kind`
