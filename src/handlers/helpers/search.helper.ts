@@ -7,6 +7,9 @@ export interface ParsedSearchQuery {
 	rawTerms: string[];
 }
 
+const UNFINISHED_OPERATOR =
+	/\b(?:from|domain|to|cc|bcc|subject|body|has|is|file|attachment|since|before|on):"?(?=\s|$)/gi;
+
 /**
  * Parses user search query string into IMAP SearchObject and metadata filters.
  * Supports syntax:
@@ -16,6 +19,7 @@ export interface ParsedSearchQuery {
  *   - body:"invoice details"
  *   - has:attachment or has:file
  *   - file:pdf or file:contract.docx
+ *   - domain:example.com (sender domain)
  *   - is:unread or is:read or is:seen
  *   - is:flagged or is:starred
  *   - since:2026-01-01, before:2026-12-31 or on:2026-06-01 (invalid dates are ignored)
@@ -33,7 +37,7 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 
 	// Pattern to match key:value or key:"quoted value"
 	const operatorRegex =
-		/(?:(from|to|cc|bcc|subject|body|has|is|file|attachment|since|before|on):(?:"([^"]+)"|(\S+)))/gi;
+		/\b(from|domain|to|cc|bcc|subject|body|has|is|file|attachment|since|before|on):(?:"([^"]+)"|([^\s"]\S*))/gi;
 
 	const terms: string[] = [];
 	let remaining = query;
@@ -46,6 +50,9 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 		switch (key) {
 			case "from":
 				imapQuery.from = val;
+				break;
+			case "domain":
+				imapQuery.from = val.replace(/^@/, "");
 				break;
 			case "to":
 				imapQuery.to = val;
@@ -107,8 +114,8 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 		remaining = remaining.replace(match[0], " ");
 	}
 
-	// Split remaining free-text terms
 	const freeTerms = remaining
+		.replace(UNFINISHED_OPERATOR, " ")
 		.split(/\s+/)
 		.map((t) => t.trim())
 		.filter((t) => t.length > 0);
@@ -124,12 +131,11 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 		terms.push(...freeTerms);
 	}
 
-	// If no specific criteria parsed, default to all: true or text
 	if (Object.keys(imapQuery).length === 0) {
-		if (query) {
-			imapQuery.text = query;
-		} else {
+		if (hasAttachment || !query.replace(UNFINISHED_OPERATOR, " ").trim()) {
 			imapQuery.all = true;
+		} else {
+			imapQuery.text = query;
 		}
 	}
 

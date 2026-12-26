@@ -14,7 +14,7 @@ import {
 	settleMutation,
 } from "../helpers/mailbox.helper";
 import { findTrashFolder } from "../helpers/folder.helper";
-import { readText } from "../helpers/mailbox.resolver";
+import { type ResolvedMailbox, readText } from "../helpers/mailbox.resolver";
 import { normalizeEmailBody } from "../helpers/mime.helper";
 import {
 	sendAccepted,
@@ -27,6 +27,7 @@ import { ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
 import { streamAttachment } from "./AttachmentStreamService";
 import type { EmailSummary, ImapService } from "./ImapService";
+import { messageStorageService } from "./MessageStorageService";
 import { messageSyncService } from "./MessageSyncService";
 
 interface LoadEmailsQuery {
@@ -106,6 +107,34 @@ function sortClientSide(messages: EmailSummary[], sort: SortRequest): EmailSumma
 		// Ties fall back to arrival order, as RFC 5256 does.
 		return (order || a.uid - b.uid) * direction;
 	});
+}
+
+async function withAttachments(
+	imap: ImapService,
+	mailbox: ResolvedMailbox,
+	uids: number[],
+	fileName?: string,
+): Promise<number[]> {
+	const mailboxId = Number(mailbox.id?.replace(/^fld-/, ""));
+	const { stored, matching } = mailboxId
+		? await messageStorageService.attachmentMatches(mailboxId, uids, fileName)
+		: { stored: new Set<number>(), matching: new Set<number>() };
+	const unknown = uids
+		.filter((uid) => !stored.has(uid))
+		.sort((a, b) => b - a)
+		.slice(0, CLIENT_SORT_WINDOW);
+	for (const message of await imap.fetchDetailedMessagesByUids(
+		mailbox.path,
+		unknown,
+	)) {
+		const matches = message.attachments.some(
+			(attachment) =>
+				!attachment.isInline &&
+				(!fileName || attachment.fileName.toLowerCase().includes(fileName)),
+		);
+		if (matches) matching.add(message.uid);
+	}
+	return uids.filter((uid) => matching.has(uid));
 }
 
 /** Fetch UIDs and return the summaries in exactly that order. */
@@ -598,11 +627,20 @@ export class ImapEmailService {
 				500,
 				Math.max(1, Math.floor(Number(req.query?.limit || req.body?.limit) || 50)),
 			);
-			const foundUids = await imapService.searchMessages(
+			const candidates = await imapService.searchMessages(
 				mailbox.path,
 				imapSearchQuery,
 				true,
 			);
+			const foundUids =
+				Array.isArray(candidates) && (filterAttachment || filterFileName)
+					? await withAttachments(
+							imapService,
+							mailbox,
+							candidates,
+							filterFileName,
+						)
+					: candidates;
 
 			if (!foundUids || !Array.isArray(foundUids) || foundUids.length === 0) {
 				return sendSuccess(res, { emails: [], totalCount: 0, uids: [] });
@@ -622,6 +660,7 @@ export class ImapEmailService {
 					targetUids,
 				);
 			} else {
+				const found = new Set(foundUids);
 				const serverOrder = await imapService.serverSort(
 					mailbox.path,
 					sort.key,
@@ -633,7 +672,7 @@ export class ImapEmailService {
 					rawMessages = await fetchInOrder(
 						imapService,
 						mailbox.path,
-						serverOrder.slice(0, limit),
+						serverOrder.filter((uid) => found.has(uid)).slice(0, limit),
 					);
 				} else {
 					sortSource = "client";
@@ -647,27 +686,12 @@ export class ImapEmailService {
 				}
 			}
 
-			let enrichedEmails = enrichEmailList(
+			const enrichedEmails = enrichEmailList(
 				cleanBigIntJson(rawMessages),
 				mailbox.path,
 				`acc-${connectionId}`,
 				mailbox.id ?? undefined,
 			);
-
-			if (filterAttachment) {
-				enrichedEmails = enrichedEmails.filter(
-					(e: any) =>
-						e.hasAttachments || (e.attachments && e.attachments.length > 0),
-				);
-			}
-
-			if (filterFileName) {
-				enrichedEmails = enrichedEmails.filter((e: any) =>
-					e.attachments?.some((att: any) =>
-						(att.filename || "").toLowerCase().includes(filterFileName!),
-					),
-				);
-			}
 
 			return sendSuccess(res, {
 				emails: enrichedEmails,
