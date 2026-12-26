@@ -153,6 +153,7 @@ export class ImapMailboxService {
 		userEmail: string,
 		connectionId: number,
 		folders: any[],
+		deep = false,
 	) {
 		const messages: Record<string, unknown> = {};
 		let added = 0;
@@ -177,6 +178,8 @@ export class ImapMailboxService {
 				imapService,
 				connectionId,
 				folder.path,
+				false,
+				{ deep },
 			);
 			const emails = await messageSyncService.readStored(
 				connectionId,
@@ -234,11 +237,15 @@ export class ImapMailboxService {
 				Logging.dev(`Quota sync skipped: ${err?.message}`);
 			}
 
+			// ?deep=true (the manual refresh button) re-reads every stored
+			// message's flags on servers without CONDSTORE.
+			const deep = req.query?.deep === "true" || req.query?.deep === "1";
 			const { payload, added } = await this.syncAllFolders(
 				imapService,
 				userEmail,
 				connectionId,
 				folders,
+				deep,
 			);
 
 			await imapCache.invalidateMailboxes(userEmail);

@@ -109,7 +109,7 @@ export class MessageSyncService {
 
 	private readonly inFlight = new Map<
 		string,
-		{ startedAt: number; task: Promise<SyncDelta> }
+		{ startedAt: number; deep: boolean; task: Promise<SyncDelta> }
 	>();
 
 	async getPage(
@@ -239,16 +239,24 @@ export class MessageSyncService {
 		return rows.map((row) => messageStorageService.toEmail(row)).reverse();
 	}
 
+	/**
+	 * Sync one folder. `deep` (manual refresh) also re-reads the flags of
+	 * every stored message when the server cannot report flag changes
+	 * itself (no CONDSTORE baseline); routine syncs only re-read the newest.
+	 */
 	async syncMailbox(
 		imap: ImapService,
 		connectionId: number,
 		path: string,
 		after: boolean | number = false,
+		options: { deep?: boolean } = {},
 	): Promise<SyncDelta> {
 		const key = `${connectionId}:${path}`;
+		const deep = Boolean(options.deep);
 		const since = after === true ? Date.now() : after === false ? null : after;
-		const covers = (run: { startedAt: number }) =>
-			since === null || run.startedAt > since;
+		// A routine sync already running does not satisfy a deep request.
+		const covers = (run: { startedAt: number; deep: boolean }) =>
+			(since === null || run.startedAt > since) && (!deep || run.deep);
 
 		const running = this.inFlight.get(key);
 		if (running) {
@@ -264,7 +272,8 @@ export class MessageSyncService {
 
 		const entry = {
 			startedAt: Date.now(),
-			task: this.runSync(imap, connectionId, path).finally(() => {
+			deep,
+			task: this.runSync(imap, connectionId, path, deep).finally(() => {
 				if (this.inFlight.get(key) === entry) {
 					this.inFlight.delete(key);
 				}
@@ -278,6 +287,7 @@ export class MessageSyncService {
 		imap: ImapService,
 		connectionId: number,
 		path: string,
+		deep = false,
 	): Promise<SyncDelta> {
 		const mailbox = await mailboxStorageService.ensureMailbox(
 			connectionId,
@@ -301,7 +311,7 @@ export class MessageSyncService {
 							(message) => previousNext !== null && message.uid >= previousNext,
 						);
 
-			const { removed, updated, modseqSafe } = await this.refreshStored(
+			const refreshed = await this.refreshStored(
 				imap,
 				box,
 				mailbox,
@@ -309,6 +319,17 @@ export class MessageSyncService {
 				cursor,
 				epochReset,
 			);
+			const { modseqSafe } = refreshed;
+			let { removed, updated } = refreshed;
+			// Manual refresh without CONDSTORE: flags changed in another client
+			// on older messages are only visible by re-reading them all.
+			if (deep && !modseqSafe) {
+				const full = await this.reconcileAll(box, mailbox.id, fresh);
+				removed = [...new Set([...removed, ...full.removed])];
+				const byUid = new Map(updated.map((change) => [change.uid, change]));
+				for (const change of full.updated) byUid.set(change.uid, change);
+				updated = [...byUid.values()];
+			}
 
 			const unseen = exists === 0 ? [] : await box.search({ seen: false });
 
