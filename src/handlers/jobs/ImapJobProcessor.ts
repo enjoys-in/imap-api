@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Logging } from "@/logs";
 import { AppEvents } from "@/utils/services/Events";
-import { getSocketIo } from "@/utils/services/sockets/Sockets";
 import { ImapFactory } from "../factory/ImapFactory";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
+import { imapEventHub } from "../services/ImapEventHub";
 import type { ImapService } from "../services/ImapService";
+import { ImapStreamEvent } from "../services/ImapStreamEvent";
 import {
 	type MutationChange,
 	type MutationResult,
@@ -12,8 +13,18 @@ import {
 } from "../services/MessageMutationService";
 import { type ImapJob, type ImapJobPayloads, ImapJobType } from "./types";
 
-/** Socket.IO event name for job status updates */
-const JOB_STATUS_EVENT = "imap:job:status";
+export interface JobOwner {
+	email: string;
+	connectionId: number;
+}
+
+function ownedBy(job: ImapJob, owner: JobOwner): boolean {
+	const scope = job.payload as { userEmail?: string; connectionId?: number };
+	return (
+		Number(scope.connectionId) === Number(owner.connectionId) &&
+		String(scope.userEmail ?? "").toLowerCase() === owner.email.toLowerCase()
+	);
+}
 
 /**
  * ImapJobProcessor
@@ -68,20 +79,23 @@ export class ImapJobProcessor {
 	}
 
 	/**
-	 * Get the current status of a job.
+	 * Get the current status of a job, only if `owner` dispatched it.
 	 */
-	static getJob(jobId: string): ImapJob | undefined {
-		return ImapJobProcessor.jobs.get(jobId);
+	static getJob(jobId: string, owner: JobOwner): ImapJob | undefined {
+		const job = ImapJobProcessor.jobs.get(jobId);
+		return job && ownedBy(job, owner) ? job : undefined;
 	}
 
 	/**
-	 * List recent jobs, newest first.
+	 * List `owner`'s recent jobs, newest first.
 	 */
-	static listJobs(limit = 50): ImapJob[] {
-		const all = Array.from(ImapJobProcessor.jobs.values());
+	static listJobs(owner: JobOwner, limit = 50): ImapJob[] {
+		const all = Array.from(ImapJobProcessor.jobs.values()).filter((job) =>
+			ownedBy(job, owner),
+		);
 		return all
 			.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-			.slice(0, limit);
+			.slice(0, Math.min(Math.max(1, limit), 200));
 	}
 
 	/**
@@ -284,12 +298,14 @@ export class ImapJobProcessor {
 	}
 
 	/**
-	 * Broadcast job status to all connected Socket.IO clients.
+	 * Send job status to the owner's event stream only. (It used to go to
+	 * every Socket.IO client, which leaked other users' jobs.)
 	 */
 	private static emitStatus(job: ImapJob) {
 		try {
-			const io = getSocketIo();
-			io.emit(JOB_STATUS_EVENT, {
+			const owner = (job.payload as { userEmail?: string }).userEmail;
+			if (!owner) return;
+			imapEventHub.publish(owner, ImapStreamEvent.JOB_STATUS, {
 				id: job.id,
 				type: job.type,
 				status: job.status,

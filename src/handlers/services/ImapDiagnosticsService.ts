@@ -6,9 +6,18 @@ import {
 	sendError,
 	sendSuccess,
 } from "../helpers/response.helper";
-import { ImapJobProcessor } from "../jobs/ImapJobProcessor";
+import { type JobOwner, ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
 import imapBaseService from "./imapBaseService";
+
+function jobOwner(req: Request): JobOwner {
+	const email = req.user?.email as string | undefined;
+	const connectionId = Number(req.user?.uid || (req.user as any)?.mid);
+	if (!email || !connectionId) {
+		throw new Error("Login required");
+	}
+	return { email, connectionId };
+}
 
 export class ImapDiagnosticsService {
 	/**
@@ -153,8 +162,7 @@ export class ImapDiagnosticsService {
 	 */
 	async dispatchJob(req: Request, res: Response) {
 		try {
-			const userEmail = req.user?.email as string;
-			if (!userEmail) throw new Error("Login required");
+			const owner = jobOwner(req);
 
 			const { type, ...extra } = req.body as {
 				type: string;
@@ -170,7 +178,15 @@ export class ImapDiagnosticsService {
 				);
 			}
 
-			const payload = { userEmail, ...extra } as any;
+			// Identity comes from the login only: body fields must never be able
+			// to point a job at another account.
+			const { userEmail: _ignoredEmail, connectionId: _ignoredId, ...fields } =
+				extra;
+			const payload = {
+				...fields,
+				userEmail: owner.email,
+				connectionId: owner.connectionId,
+			} as any;
 			const job = ImapJobProcessor.dispatch(type as ImapJobType, payload);
 
 			return sendAccepted(res, "Job dispatched", {
@@ -191,7 +207,7 @@ export class ImapDiagnosticsService {
 			const jobId = req.query?.id as string;
 			if (!jobId) throw new Error("Job id is required");
 
-			const job = ImapJobProcessor.getJob(jobId);
+			const job = ImapJobProcessor.getJob(jobId, jobOwner(req));
 			if (!job) {
 				return sendError(res, "Job not found", undefined, 404);
 			}
@@ -208,7 +224,7 @@ export class ImapDiagnosticsService {
 	async listJobs(req: Request, res: Response) {
 		try {
 			const limit = Number(req.query?.limit) || 50;
-			const jobs = ImapJobProcessor.listJobs(limit);
+			const jobs = ImapJobProcessor.listJobs(jobOwner(req), limit);
 			return sendSuccess(res, jobs);
 		} catch (error) {
 			return sendError(res, error);
@@ -234,8 +250,9 @@ export class ImapDiagnosticsService {
 			const isUser = await imapBaseService.getUserEmail(
 				req.user?.email as string,
 			);
+			if (!isUser) throw new Error("Login required");
 			const config = imapBaseService.configDTO(isUser);
-			const envelope = await ImapFactory.firstTimeSetup(config);
+			const envelope = await ImapFactory.firstTimeSetup(config, isUser.id);
 
 			return sendSuccess(res, envelope);
 		} catch (error) {

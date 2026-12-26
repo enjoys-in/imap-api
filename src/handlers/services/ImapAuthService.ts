@@ -7,8 +7,10 @@ import type { ImapRequestBody } from "@/utils/interfaces/imap.interface";
 import { REDIS_KEY_NAME } from "@/utils/interfaces/redisName.interface";
 import { AppRoles } from "@/utils/interfaces/user.interface";
 import { Cache } from "@/utils/services/redis/cacheService";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import { createTransport } from "nodemailer";
+import { RateLimiterMemory } from "rate-limiter-flexible";
 import { imapCache } from "../cache/ImapCacheService";
 import { ImapFactory } from "../factory/ImapFactory";
 import { autodiscoverConfig } from "../helpers/autodiscover.helper";
@@ -22,6 +24,38 @@ import { quotaService } from "./QuotaService";
 
 const securityService = new Security();
 const REDIS_GATE_TIMEOUT_MS = 1500;
+
+/** Login attempts, counted per account and per address. Kept per process. */
+const loginByAccount = new RateLimiterMemory({
+  keyPrefix: "login-acct",
+  points: 5,
+  duration: 15 * 60,
+});
+const loginByAddress = new RateLimiterMemory({
+  keyPrefix: "login-ip",
+  points: 30,
+  duration: 15 * 60,
+});
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest();
+
+/** Constant-time comparison that does not leak the stored password's length. */
+function samePassword(stored: string, typed: string): boolean {
+  return timingSafeEqual(sha256(stored), sha256(typed));
+}
+
+function escapeXml(value: unknown): string {
+  return String(value ?? "").replace(/[<>&'"]/g, (char) => {
+    const entities: Record<string, string> = {
+      "<": "&lt;",
+      ">": "&gt;",
+      "&": "&amp;",
+      "'": "&apos;",
+      '"': "&quot;",
+    };
+    return entities[char] ?? char;
+  });
+}
 
 async function quotaOverviewSafe(email: string, connectionId: number) {
   try {
@@ -61,6 +95,35 @@ function safeDecryptPassword(rawPassword?: string): string {
   }
 }
 
+/**
+ * An account row is found by login name alone. Before anyone may point an
+ * existing account at a *different* server (where they might accept any
+ * password), they must prove they know the account's password, or they
+ * would take over its id, tokens, settings and stored mail.
+ */
+async function assertMayClaimAccount(config: ImapRequestBody): Promise<void> {
+  const existing = await imapBaseService.getUserEmail(config.imap_username);
+  if (!existing) {
+    return;
+  }
+  const sameServer =
+    String(existing.imap_host).toLowerCase() ===
+      String(config.imap_host).toLowerCase() &&
+    Number(existing.imap_port) === Number(config.imap_port);
+  if (sameServer) {
+    // setup authenticates against this same server, which proves the password.
+    return;
+  }
+  const proven =
+    samePassword(existing.imap_password, config.imap_password) ||
+    (await imapBaseService.verifyImapPassword(existing, config.imap_password));
+  if (!proven) {
+    throw new Error(
+      "This email is already registered with a different mail server. Sign in with its current password to change servers.",
+    );
+  }
+}
+
 export class ImapAuthService {
   /**
    * Logs in an existing user using IMAP credentials.
@@ -74,7 +137,22 @@ export class ImapAuthService {
     res: Response,
   ) {
     try {
-      const username = req.body.imap_username;
+      const username =
+        typeof req.body?.imap_username === "string"
+          ? req.body.imap_username.trim()
+          : "";
+      const typedPassword =
+        typeof req.body?.imap_password === "string"
+          ? safeDecryptPassword(req.body.imap_password)
+          : "";
+      if (!username || !typedPassword) {
+        return sendError(
+          res,
+          "Email and password are required",
+          "Not Authenticated",
+          400,
+        );
+      }
       const domain = MiscellaneousHelper.getOnlyDomainFromEmail(username);
 
       // Check domain restriction if Redis is enabled
@@ -100,10 +178,63 @@ export class ImapAuthService {
         }
       }
 
+      // Take the attempt before checking, so parallel guesses cannot all slip
+      // past the limit; a successful login gives the account point back.
+      const accountKey = username.toLowerCase();
+      try {
+        await Promise.all([
+          loginByAccount.consume(accountKey),
+          loginByAddress.consume(req.ip ?? "unknown"),
+        ]);
+      } catch {
+        return sendError(
+          res,
+          "Too many failed attempts. Wait 15 minutes and try again.",
+          "Too Many Requests",
+          429,
+        );
+      }
+
       const isUser = await imapBaseService.getUserEmail(username);
+      // Compare even when there is no account, so timing does not reveal which emails exist.
+      let passwordOk = samePassword(
+        isUser?.imap_password ?? "\u0000none",
+        typedPassword,
+      );
       if (!isUser) {
         return sendError(res, "Not Authenticated", "Not Authenticated", 401);
       }
+
+      if (!passwordOk) {
+        // The password may have been changed on the mail server since it was
+        // stored: accept it only if the server itself accepts it.
+        passwordOk = await imapBaseService.verifyImapPassword(
+          isUser,
+          typedPassword,
+        );
+        if (passwordOk) {
+          const sharedSmtpPassword =
+            isUser.smtp_password === isUser.imap_password;
+          await imapBaseService.upsertUser({
+            imap_username: isUser.imap_username,
+            imap_password: typedPassword,
+            ...(sharedSmtpPassword ? { smtp_password: typedPassword } : {}),
+          });
+          ImapFactory.removeInstance(isUser.id);
+          await imapCache.invalidateUser(username);
+          const refreshed = await imapBaseService.getUserEmail(username);
+          if (refreshed) {
+            Object.assign(isUser, {
+              imap_password: refreshed.imap_password,
+              smtp_password: refreshed.smtp_password,
+            });
+          }
+        }
+      }
+      if (!passwordOk) {
+        return sendError(res, "Not Authenticated", "Not Authenticated", 401);
+      }
+      await loginByAccount.delete(accountKey);
 
       const config = imapBaseService.configDTO(isUser) as ImapRequestBody;
       const userMailboxes = await imapBaseService.loginUser(config, isUser.id);
@@ -187,6 +318,8 @@ export class ImapAuthService {
         smtp_password: smtpPass,
         smtp_username: user || req.body.imap_username,
       });
+
+      await assertMayClaimAccount(config);
 
       // Evict any existing instance so new credentials take effect immediately
       ImapFactory.removeInstance(config.imap_username);
@@ -325,6 +458,14 @@ export class ImapAuthService {
           "Missing required IMAP connection parameters.",
           5,
         );
+        res.end();
+        return;
+      }
+
+      try {
+        await assertMayClaimAccount(config);
+      } catch (claimErr: any) {
+        sendLog("init", "error", claimErr.message, 5);
         res.end();
         return;
       }
@@ -574,7 +715,7 @@ export class ImapAuthService {
       }
 
       const config = imapBaseService.configDTO(isUser) as ImapRequestBody;
-      const data = await imapBaseService.loginUser(config);
+      const data = await imapBaseService.loginUser(config, isUser.id);
 
       return sendSuccess(res, data, "Authenticated");
     } catch (error) {
@@ -769,28 +910,28 @@ export class ImapAuthService {
 <Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
   <Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">
     <User>
-      <DisplayName>${result.displayName || result.email}</DisplayName>
-      <EMailAddress>${result.email}</EMailAddress>
+      <DisplayName>${escapeXml(result.displayName || result.email)}</DisplayName>
+      <EMailAddress>${escapeXml(result.email)}</EMailAddress>
     </User>
     <Account>
       <AccountType>email</AccountType>
       <Action>settings</Action>
       <Protocol>
         <Type>IMAP</Type>
-        <Server>${result.imap.host}</Server>
-        <Port>${result.imap.port}</Port>
+        <Server>${escapeXml(result.imap.host)}</Server>
+        <Port>${escapeXml(result.imap.port)}</Port>
         <DomainRequired>off</DomainRequired>
-        <LoginName>${result.imap.username}</LoginName>
+        <LoginName>${escapeXml(result.imap.username)}</LoginName>
         <SPA>off</SPA>
         <SSL>${result.imap.secure ? "on" : "off"}</SSL>
         <AuthRequired>on</AuthRequired>
       </Protocol>
       <Protocol>
         <Type>SMTP</Type>
-        <Server>${result.smtp.host}</Server>
-        <Port>${result.smtp.port}</Port>
+        <Server>${escapeXml(result.smtp.host)}</Server>
+        <Port>${escapeXml(result.smtp.port)}</Port>
         <DomainRequired>off</DomainRequired>
-        <LoginName>${result.smtp.username}</LoginName>
+        <LoginName>${escapeXml(result.smtp.username)}</LoginName>
         <SPA>off</SPA>
         <SSL>${result.smtp.secure ? "on" : "off"}</SSL>
         <AuthRequired>on</AuthRequired>
@@ -804,23 +945,23 @@ export class ImapAuthService {
         res.setHeader("Content-Type", "application/xml; charset=utf-8");
         res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <clientConfig version="1.1">
-  <emailProvider id="${result.domain}">
-    <domain>${result.domain}</domain>
-    <displayName>${result.displayName || result.domain}</displayName>
-    <displayShortName>${result.domain}</displayShortName>
+  <emailProvider id="${escapeXml(result.domain)}">
+    <domain>${escapeXml(result.domain)}</domain>
+    <displayName>${escapeXml(result.displayName || result.domain)}</displayName>
+    <displayShortName>${escapeXml(result.domain)}</displayShortName>
     <incomingServer type="imap">
-      <hostname>${result.imap.host}</hostname>
-      <port>${result.imap.port}</port>
+      <hostname>${escapeXml(result.imap.host)}</hostname>
+      <port>${escapeXml(result.imap.port)}</port>
       <socketType>${result.imap.secure ? "SSL" : "STARTTLS"}</socketType>
       <authentication>password-cleartext</authentication>
-      <username>${result.imap.username}</username>
+      <username>${escapeXml(result.imap.username)}</username>
     </incomingServer>
     <outgoingServer type="smtp">
-      <hostname>${result.smtp.host}</hostname>
-      <port>${result.smtp.port}</port>
+      <hostname>${escapeXml(result.smtp.host)}</hostname>
+      <port>${escapeXml(result.smtp.port)}</port>
       <socketType>${result.smtp.secure ? "SSL" : "STARTTLS"}</socketType>
       <authentication>password-cleartext</authentication>
-      <username>${result.smtp.username}</username>
+      <username>${escapeXml(result.smtp.username)}</username>
     </outgoingServer>
   </emailProvider>
 </clientConfig>`);

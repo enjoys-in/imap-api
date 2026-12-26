@@ -1,4 +1,5 @@
 import { createTransport } from "nodemailer";
+import { ImapFlow } from "imapflow";
 import { ImapFactory } from "../factory/ImapFactory";
 import { formatImapError } from "../helpers/error.helper";
 import { ImapService } from "./ImapService";
@@ -28,6 +29,42 @@ class ImapBaseService {
 				first_time_setup: false,
 			},
 		});
+	}
+
+	/**
+	 * Check a password against the IMAP server itself with a throwaway
+	 * connection, so a cached session can never vouch for it.
+	 */
+	async verifyImapPassword(
+		config: Pick<
+			ImapRequestBody,
+			"imap_host" | "imap_port" | "imap_secure" | "imap_username"
+		>,
+		password: string,
+	): Promise<boolean> {
+		const probe = new ImapFlow({
+			host: config.imap_host,
+			port: Number(config.imap_port),
+			secure: Boolean(config.imap_secure),
+			auth: { user: config.imap_username, pass: password },
+			logger: false,
+			tls: { servername: config.imap_host },
+			connectionTimeout: 15_000,
+			greetingTimeout: 10_000,
+		});
+		probe.on("error", () => {});
+		try {
+			await probe.connect();
+			return true;
+		} catch {
+			return false;
+		} finally {
+			try {
+				await probe.logout();
+			} catch {
+				probe.close();
+			}
+		}
 	}
 
 	configDTO(config: any) {
