@@ -131,6 +131,19 @@ async function canOpenMailbox(
 
 const router = Router();
 
+/** Which sign-in buttons a client should offer: providers with credentials set. */
+router.get("/oauth/mail/providers", (_req: Request, res: Response) => {
+	res.set("Cache-Control", "public, max-age=300");
+	res.json({
+		success: true,
+		message: "OK",
+		result: {
+			google: mailOAuthProvider("google") !== null,
+			microsoft: mailOAuthProvider("microsoft") !== null,
+		},
+	});
+});
+
 router.get("/oauth/mail/:provider/start", (req: Request, res: Response) => {
 	const provider = mailOAuthProvider(req.params.provider);
 	if (!provider) {
