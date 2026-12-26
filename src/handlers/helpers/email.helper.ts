@@ -36,7 +36,10 @@ export function toClientMailbox(box: any, accountId: string, index: number) {
 	const name: string = box.name || box.path || `folder-${index}`;
 	const path: string = box.path || name;
 	const specialUse = box.specialUse ?? box.special_use ?? null;
-	const special = getFolderSpecial(name, specialUse ?? undefined);
+	const delimiter: string | null = box.delimiter ?? null;
+	const special = getFolderSpecial(name, specialUse, delimiter);
+	const cut = delimiter ? path.lastIndexOf(delimiter) : -1;
+	const parentFullName = cut > 0 ? path.slice(0, cut) : null;
 	const uidValidity = box.uidValidity ?? box.uid_validity;
 	const syncedAt = box.updated_at ?? box.lastSyncedAt ?? new Date();
 
@@ -50,12 +53,12 @@ export function toClientMailbox(box: any, accountId: string, index: number) {
 		path,
 		fullName: path,
 		displayName: name,
-		delimiter: box.delimiter ?? null,
+		delimiter,
 		specialUse,
 		special,
 		listed: box.listed ?? null,
 		subscribed: box.subscribed ?? null,
-		parentFullName: null,
+		parentFullName,
 		uidValidity: uidValidity ? Number(uidValidity) : null,
 		uidNext: box.uidNext ?? box.uid_next ?? null,
 		highestModseq: box.highestModseq ?? box.highest_modseq ?? null,
@@ -125,7 +128,8 @@ export function enrichEmailList(
 			accountId,
 			uid,
 			messageIdHeader: msg.message_id,
-			threadId: msg.message_id || id,
+			// A server thread id when available; conversation views set their own.
+			threadId: msg.thread_id ? `thr-${msg.thread_id}` : msg.message_id || id,
 			subject: msg.subject || "(No Subject)",
 			fromName: fromName || fromAddress,
 			fromAddress,

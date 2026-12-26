@@ -6,10 +6,13 @@ import type { IImapCommand } from "../types";
  */
 export class MarkAsReadCommand implements IImapCommand {
 	readonly name = "MarkAsRead";
-	constructor(private readonly uids: number[]) {}
+	constructor(
+		private readonly uids: number[],
+		private readonly mailbox: string = "INBOX",
+	) {}
 
 	async execute(service: ImapService) {
-		return service.markAsRead(this.uids);
+		return service.markAsRead(this.uids, this.mailbox);
 	}
 }
 
@@ -18,10 +21,13 @@ export class MarkAsReadCommand implements IImapCommand {
  */
 export class MarkAsUnreadCommand implements IImapCommand {
 	readonly name = "MarkAsUnread";
-	constructor(private readonly uids: number[]) {}
+	constructor(
+		private readonly uids: number[],
+		private readonly mailbox: string = "INBOX",
+	) {}
 
 	async execute(service: ImapService) {
-		return service.markAsUnread(this.uids);
+		return service.markAsUnread(this.uids, this.mailbox);
 	}
 }
 

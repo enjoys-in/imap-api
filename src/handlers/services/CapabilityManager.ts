@@ -140,8 +140,7 @@ export interface ResolvedFeatures {
  * Usage:
  * ```ts
  *   const mgr = new CapabilityManager(imapFlowClient);
- *   await mgr.probePreLogin();   // call right after connect()
- *   await mgr.probePostLogin();  // call after authenticate()
+ *   mgr.probePostLogin();  // call after client.connect() (which also logs in)
  *   if (mgr.supports(ImapCapability.IDLE)) { ... }
  * ```
  */
@@ -157,14 +156,19 @@ export class CapabilityManager {
 	// ──────────────────────────────────────────────
 
 	/**
-	 * Capture the capability set advertised by the server **before** login.
-	 * Call this right after `client.connect()` but before authentication.
+	 * Capture the capability set of an UNAUTHENTICATED connection.
 	 *
-	 * NOTE: ImapFlow automatically connects + authenticates in `connect()`,
-	 * so in practice we capture after connect and treat the first read as
-	 * "pre-login" (ImapFlow stores the greeting capabilities internally).
+	 * ImapFlow's `connect()` opens the socket, upgrades TLS and logs in as one
+	 * step and does not keep the greeting set, so a true pre-login snapshot
+	 * cannot be taken through it. This only records something meaningful when
+	 * called while `client.authenticated` is false (refresh() does that); a
+	 * snapshot taken after login is stored as post-login instead, so login-only
+	 * data is never reported as the greeting set.
 	 */
 	probePreLogin(): CapabilitySnapshot {
+		if (this.client.authenticated) {
+			return this.probePostLogin();
+		}
 		const raw = this.readRawCapabilities();
 		this.preLogin = {
 			raw,
@@ -311,11 +315,12 @@ export class CapabilityManager {
 	 */
 	private getMergedRawCaps(): Set<string> {
 		const merged = new Set<string>();
-		if (this.preLogin) {
-			for (const c of this.preLogin.raw) merged.add(c);
-		}
-		if (this.postLogin) {
-			for (const c of this.postLogin.raw) merged.add(c);
+		// Once logged in, the post-login set replaces the pre-login one: servers
+		// drop entries such as STARTTLS, LOGINDISABLED and AUTH=* after login, and
+		// a union would keep reporting them.
+		const snapshot = this.postLogin ?? this.preLogin;
+		if (snapshot) {
+			for (const c of snapshot.raw) merged.add(c);
 		}
 		// Always also read live from the client in case the server updated them
 		for (const [key] of this.client.capabilities) {

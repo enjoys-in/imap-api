@@ -1,24 +1,121 @@
+export type FolderSpecial =
+	| "Inbox"
+	| "Sent"
+	| "Trash"
+	| "Junk"
+	| "Drafts"
+	| "Archive"
+	| "Custom";
+
 /**
- * Maps mailbox name and specialUse flags to standardized folder special category.
+ * RFC 6154 SPECIAL-USE flags. `\All` (a virtual "all mail" view, often
+ * read-only) and `\Flagged` are deliberately not mapped: treating `\All` as
+ * Archive sends "archive" moves into a folder that rejects them.
  */
-export function getFolderSpecial(name: string, specialUse?: string): string {
-	const specialLower = (specialUse || name || "")
+const SPECIAL_USE_FLAGS: Record<string, FolderSpecial> = {
+	"\\inbox": "Inbox",
+	"\\sent": "Sent",
+	"\\trash": "Trash",
+	"\\junk": "Junk",
+	"\\drafts": "Drafts",
+	"\\archive": "Archive",
+};
+
+/** Whole folder names that unambiguously name a role. */
+const EXACT_NAMES: Record<string, FolderSpecial> = {
+	inbox: "Inbox",
+	sent: "Sent",
+	"sent items": "Sent",
+	"sent mail": "Sent",
+	"sent messages": "Sent",
+	trash: "Trash",
+	"deleted items": "Trash",
+	"deleted messages": "Trash",
+	bin: "Trash",
+	junk: "Junk",
+	"junk email": "Junk",
+	"junk e-mail": "Junk",
+	spam: "Junk",
+	"bulk mail": "Junk",
+	drafts: "Drafts",
+	draft: "Drafts",
+	archive: "Archive",
+	archives: "Archive",
+};
+
+/** Single words that, as a whole word of the folder name, suggest a role. */
+const ROLE_WORDS: [FolderSpecial, readonly string[]][] = [
+	["Sent", ["sent"]],
+	["Trash", ["trash", "deleted"]],
+	["Junk", ["junk", "spam"]],
+	["Drafts", ["draft", "drafts"]],
+	["Archive", ["archive", "archives"]],
+];
+
+/** Role from a SPECIAL-USE flag, or null when the flag names no role. */
+export function specialFromFlag(specialUse?: string | null): FolderSpecial | null {
+	if (!specialUse) return null;
+	return SPECIAL_USE_FLAGS[specialUse.trim().toLowerCase()] ?? null;
+}
+
+/**
+ * The last hierarchy segment of a folder name. `name` is normally already the
+ * leaf, but rows created from a path store the full path ("INBOX.Sent").
+ */
+export function folderLeaf(name: string, delimiter?: string | null): string {
+	const trimmed = (name || "").trim();
+	if (delimiter && trimmed.includes(delimiter)) {
+		return trimmed.slice(trimmed.lastIndexOf(delimiter) + delimiter.length);
+	}
+	if (!delimiter) {
+		const slash = trimmed.lastIndexOf("/");
+		if (slash >= 0) return trimmed.slice(slash + 1);
+		// Courier/Cyrus personal namespace: INBOX.Sent
+		if (/^inbox\./i.test(trimmed)) return trimmed.slice(6);
+	}
+	return trimmed;
+}
+
+/** Role from an exact, whole folder name (no word guessing). */
+export function specialFromExactName(
+	name: string,
+	delimiter?: string | null,
+): FolderSpecial | null {
+	if ((name || "").trim().toLowerCase() === "inbox") return "Inbox";
+	const leaf = folderLeaf(name, delimiter).toLowerCase();
+	const role = EXACT_NAMES[leaf];
+	// Only the top-level INBOX is the inbox, never "Old/INBOX".
+	return role && role !== "Inbox" ? role : null;
+}
+
+/**
+ * Maps a mailbox to a standardized folder category. Order of trust:
+ * SPECIAL-USE flag, exact folder name, then whole words of the leaf name
+ * ("Sent Items" is Sent, "Consent" and "Presentations" are not).
+ */
+export function getFolderSpecial(
+	name: string,
+	specialUse?: string | null,
+	delimiter?: string | null,
+): FolderSpecial {
+	const flagged = specialFromFlag(specialUse);
+	if (flagged) return flagged;
+	if (specialUse && specialUse.trim().toLowerCase() === "\\all") {
+		return "Custom";
+	}
+
+	const exact = specialFromExactName(name, delimiter);
+	if (exact) return exact;
+
+	const words = folderLeaf(name, delimiter)
 		.toLowerCase()
-		.replace(/\\/g, "");
-
-	if (specialLower.includes("inbox")) return "Inbox";
-	if (specialLower.includes("sent")) return "Sent";
-	if (specialLower.includes("trash") || specialLower.includes("deleted")) {
-		return "Trash";
+		.split(/[^a-z0-9]+/)
+		.filter(Boolean);
+	for (const [role, roleWords] of ROLE_WORDS) {
+		if (roleWords.some((word) => words.includes(word))) {
+			return role;
+		}
 	}
-	if (specialLower.includes("junk") || specialLower.includes("spam")) {
-		return "Junk";
-	}
-	if (specialLower.includes("draft")) return "Drafts";
-	if (specialLower.includes("archive") || specialLower.includes("all")) {
-		return "Archive";
-	}
-
 	return "Custom";
 }
 
@@ -40,4 +137,20 @@ export function getFolderSortRank(special: string, index = 0): number {
 		default:
 			return 10 + index;
 	}
+}
+
+const SENT_LEAF_NAMES = ["sent", "sent items", "sent messages", "sent mail"];
+
+/**
+ * The Sent folder from a LIST response: the SPECIAL-USE \Sent flag first
+ * (RFC 6154), then a folder whose last path segment is a well-known Sent name.
+ */
+export function findSentFolder<
+	T extends { path: string; delimiter?: string | null; specialUse?: string },
+>(boxes: T[]): T | undefined {
+	const flagged = boxes.find((box) => box.specialUse === "\\Sent");
+	if (flagged) return flagged;
+	return boxes.find((box) =>
+		SENT_LEAF_NAMES.includes(folderLeaf(box.path, box.delimiter).toLowerCase()),
+	);
 }

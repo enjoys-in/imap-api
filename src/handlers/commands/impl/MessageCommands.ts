@@ -70,9 +70,14 @@ export class CopyMessagesCommand implements IImapCommand {
 	constructor(
 		private readonly uids: number[],
 		private readonly destination: string,
+		private readonly source: string = "INBOX",
 	) {}
 
 	async execute(service: ImapService) {
-		return service.copyMailToOtherMailbox(this.uids, this.destination);
+		return service.copyMailToOtherMailbox(
+			this.uids,
+			this.destination,
+			this.source,
+		);
 	}
 }

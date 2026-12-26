@@ -38,7 +38,8 @@ function inlineCidImages(html: string, mailAttachments: any[] | undefined) {
 		const dataUri = `data:${attachment.contentType};base64,${content.toString("base64")}`;
 		for (const variant of new Set([cid, encodeURIComponent(cid)])) {
 			output = output.replace(
-				new RegExp(`cid:${escapeRegExp(variant)}`, "gi"),
+				// The lookahead stops cid:image1 from matching inside cid:image10.
+				new RegExp(`cid:${escapeRegExp(variant)}(?=["'\\s)>;]|$)`, "gi"),
 				() => dataUri,
 			);
 		}

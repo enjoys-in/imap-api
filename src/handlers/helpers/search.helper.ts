@@ -18,7 +18,7 @@ export interface ParsedSearchQuery {
  *   - file:pdf or file:contract.docx
  *   - is:unread or is:read or is:seen
  *   - is:flagged or is:starred
- *   - since:2026-01-01 or before:2026-12-31
+ *   - since:2026-01-01, before:2026-12-31 or on:2026-06-01 (invalid dates are ignored)
  *   - free text keywords (e.g. "urgent proposal review") matched via IMAP TEXT
  */
 export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
@@ -33,7 +33,7 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 
 	// Pattern to match key:value or key:"quoted value"
 	const operatorRegex =
-		/(?:(from|to|cc|bcc|subject|body|has|is|file|attachment|since|before):(?:"([^"]+)"|(\S+)))/gi;
+		/(?:(from|to|cc|bcc|subject|body|has|is|file|attachment|since|before|on):(?:"([^"]+)"|(\S+)))/gi;
 
 	const terms: string[] = [];
 	let remaining = query;
@@ -91,15 +91,16 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 				}
 				break;
 			case "since":
-				try {
-					imapQuery.since = new Date(val);
-				} catch {}
-				break;
 			case "before":
-				try {
-					imapQuery.before = new Date(val);
-				} catch {}
+			case "on": {
+				// new Date("garbage") does not throw; it yields an Invalid Date that
+				// makes imapflow throw or the server answer BAD. Ignore such terms.
+				const date = new Date(val);
+				if (!Number.isNaN(date.getTime())) {
+					imapQuery[key as "since" | "before" | "on"] = date;
+				}
 				break;
+			}
 		}
 
 		// Remove the matched operator from remaining text

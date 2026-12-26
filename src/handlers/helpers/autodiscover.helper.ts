@@ -1,5 +1,138 @@
 import { promises as dns } from "node:dns";
+import { isIP } from "node:net";
 import { Logging } from "@/logs";
+
+/** Escape text for use inside XML element content or attribute values. */
+export function escapeXml(value: unknown): string {
+	return String(value ?? "")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&apos;");
+}
+
+const HOSTNAME_PATTERN =
+	/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_REDIRECTS = 3;
+
+function isPrivateIPv4(ip: string): boolean {
+	const parts = ip.split(".").map(Number);
+	if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n))) {
+		return true;
+	}
+	const [a, b] = parts;
+	return (
+		a === 0 ||
+		a === 10 ||
+		a === 127 ||
+		(a === 100 && b >= 64 && b <= 127) || // CGNAT
+		(a === 169 && b === 254) || // link-local / cloud metadata
+		(a === 172 && b >= 16 && b <= 31) ||
+		(a === 192 && b === 168) ||
+		(a === 192 && b === 0) ||
+		(a === 198 && (b === 18 || b === 19)) || // benchmarking
+		a >= 224 // multicast and reserved
+	);
+}
+
+function isPrivateIPv6(ip: string): boolean {
+	const lower = ip.toLowerCase();
+	if (lower === "::" || lower === "::1") return true;
+	const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+	if (mapped) return isPrivateIPv4(mapped[1]);
+	if (lower.startsWith("::ffff:")) return true; // hex-form v4-mapped
+	return (
+		/^f[cd]/.test(lower) || // unique local fc00::/7
+		/^fe[89ab]/.test(lower) || // link-local fe80::/10
+		/^ff/.test(lower) || // multicast
+		lower.startsWith("64:ff9b:") || // NAT64
+		lower.startsWith("2001:db8") // documentation
+	);
+}
+
+export function isPrivateAddress(ip: string): boolean {
+	const family = isIP(ip);
+	if (family === 4) return isPrivateIPv4(ip);
+	if (family === 6) return isPrivateIPv6(ip);
+	return true;
+}
+
+/** True when `host` is a public DNS name whose every address is public. */
+async function isPublicHost(host: string): Promise<boolean> {
+	if (!HOSTNAME_PATTERN.test(host)) {
+		return false;
+	}
+	try {
+		const addresses = await dns.lookup(host, { all: true, verbatim: true });
+		return (
+			addresses.length > 0 &&
+			addresses.every((entry) => !isPrivateAddress(entry.address))
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Fetch for attacker-influenced URLs (the domain comes from an unauthenticated
+ * request). Only public hosts are contacted, redirects are re-validated, and
+ * one timeout covers the whole exchange including the body, which is capped.
+ * Returns the body text for a 2xx answer, otherwise null.
+ */
+async function safeFetchText(
+	url: string,
+	init: RequestInit = {},
+	timeoutMs = 2500,
+): Promise<string | null> {
+	const signal = AbortSignal.timeout(timeoutMs);
+	let current = url;
+	for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+		const parsed = new URL(current);
+		if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+			return null;
+		}
+		if (parsed.username || parsed.password) {
+			return null;
+		}
+		if (parsed.port && !["80", "443"].includes(parsed.port)) {
+			return null;
+		}
+		if (!(await isPublicHost(parsed.hostname))) {
+			return null;
+		}
+		const res = await fetch(parsed, { ...init, redirect: "manual", signal });
+		if (res.status >= 300 && res.status < 400) {
+			const location = res.headers.get("location");
+			await res.body?.cancel().catch(() => {});
+			if (!location) return null;
+			current = new URL(location, parsed).toString();
+			// A redirected POST is not replayed; autodiscover answers are GETs anyway.
+			init = { ...init, method: "GET", body: undefined };
+			continue;
+		}
+		if (!res.ok || !res.body) {
+			await res.body?.cancel().catch(() => {});
+			return null;
+		}
+		const reader = res.body.getReader();
+		const chunks: Uint8Array[] = [];
+		let size = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			size += value.byteLength;
+			if (size > MAX_BODY_BYTES) {
+				await reader.cancel().catch(() => {});
+				return null;
+			}
+			chunks.push(value);
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	}
+	return null;
+}
 
 export interface AutodiscoverResult {
 	success: boolean;
@@ -200,14 +333,22 @@ async function resolveSrvRecord(
 /**
  * Resolves placeholder usernames in autoconfig XML
  */
+function fillPlaceholders(template: string, email: string): string {
+	const at = email.lastIndexOf("@");
+	const local = at > 0 ? email.slice(0, at) : email;
+	const domain = at > 0 ? email.slice(at + 1) : "";
+	return template
+		.replace(/%EMAILADDRESS%/gi, email)
+		.replace(/%EMAILLOCALPART%/gi, local)
+		.replace(/%EMAILDOMAIN%/gi, domain)
+		.trim();
+}
+
 function resolveUsername(template: string | undefined, email: string): string {
-	if (!template || template.includes("%EMAILADDRESS%")) {
+	if (!template) {
 		return email;
 	}
-	if (template.includes("%EMAILLOCALPART%")) {
-		return email.split("@")[0] || email;
-	}
-	return template.trim() || email;
+	return fillPlaceholders(template, email) || email;
 }
 
 /**
@@ -232,9 +373,9 @@ function parseThunderbirdXml(
 		const imapXml = imapMatch ? imapMatch[1] : "";
 		const smtpXml = smtpMatch ? smtpMatch[1] : "";
 
+		const imapTpl = imapXml.match(/<hostname>([^<]+)<\/hostname>/i)?.[1];
 		const imapHost =
-			imapXml.match(/<hostname>([^<]+)<\/hostname>/i)?.[1]?.trim() ||
-			`imap.${domain}`;
+			(imapTpl && fillPlaceholders(imapTpl, email)) || `imap.${domain}`;
 		const imapPort = Number(
 			imapXml.match(/<port>([^<]+)<\/port>/i)?.[1]?.trim() || 993,
 		);
@@ -244,9 +385,9 @@ function parseThunderbirdXml(
 		const imapSecure = imapSocket === "SSL" || imapPort === 993;
 		const imapUserTpl = imapXml.match(/<username>([^<]+)<\/username>/i)?.[1];
 
+		const smtpTpl = smtpXml.match(/<hostname>([^<]+)<\/hostname>/i)?.[1];
 		const smtpHost =
-			smtpXml.match(/<hostname>([^<]+)<\/hostname>/i)?.[1]?.trim() ||
-			`smtp.${domain}`;
+			(smtpTpl && fillPlaceholders(smtpTpl, email)) || `smtp.${domain}`;
 		const smtpPort = Number(
 			smtpXml.match(/<port>([^<]+)<\/port>/i)?.[1]?.trim() || 587,
 		);
@@ -381,7 +522,7 @@ export async function autodiscoverConfig(
 		? cleanEmail.split("@")[1]?.toLowerCase().trim()
 		: cleanEmail.toLowerCase().trim();
 
-	if (!domain || !domain.includes(".")) {
+	if (!domain || !HOSTNAME_PATTERN.test(domain)) {
 		throw new Error("Invalid email domain");
 	}
 
@@ -410,15 +551,12 @@ export async function autodiscoverConfig(
 
 	// ── 2. Query Central Mozilla Thunderbird ISPDB Database ──
 	try {
-		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), 2500);
-		const ispdbRes = await fetch(
+		const text = await safeFetchText(
 			`https://autoconfig.thunderbird.net/v1.1/${domain}`,
-			{ signal: controller.signal },
+			{},
+			2500,
 		);
-		clearTimeout(timeout);
-		if (ispdbRes.ok) {
-			const text = await ispdbRes.text();
+		if (text) {
 			const result = parseThunderbirdXml(text, cleanEmail, domain, "ispdb");
 			if (result) return result;
 		}
@@ -435,13 +573,8 @@ export async function autodiscoverConfig(
 
 	for (const url of thunderbirdUrls) {
 		try {
-			const controller = new AbortController();
-			const timeout = setTimeout(() => controller.abort(), 2000);
-			const res = await fetch(url, { signal: controller.signal });
-			clearTimeout(timeout);
-
-			if (res.ok) {
-				const text = await res.text();
+			const text = await safeFetchText(url, {}, 2000);
+			if (text) {
 				const result = parseThunderbirdXml(
 					text,
 					cleanEmail,
@@ -464,25 +597,23 @@ export async function autodiscoverConfig(
 	const outlookPayload = `<?xml version="1.0" encoding="utf-8"?>
 <Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006">
   <Request>
-    <EMailAddress>${cleanEmail}</EMailAddress>
+    <EMailAddress>${escapeXml(cleanEmail)}</EMailAddress>
     <AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema>
   </Request>
 </Autodiscover>`;
 
 	for (const url of outlookUrls) {
 		try {
-			const controller = new AbortController();
-			const timeout = setTimeout(() => controller.abort(), 2000);
-			const res = await fetch(url, {
-				method: "POST",
-				headers: { "Content-Type": "text/xml; charset=utf-8" },
-				body: outlookPayload,
-				signal: controller.signal,
-			});
-			clearTimeout(timeout);
-
-			if (res.ok) {
-				const text = await res.text();
+			const text = await safeFetchText(
+				url,
+				{
+					method: "POST",
+					headers: { "Content-Type": "text/xml; charset=utf-8" },
+					body: outlookPayload,
+				},
+				2000,
+			);
+			if (text) {
 				const result = parseOutlookXml(text, cleanEmail, domain);
 				if (result) return result;
 			}

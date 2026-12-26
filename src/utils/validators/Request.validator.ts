@@ -22,20 +22,48 @@ export const UserReqValidator = {
 	],
 };
 
+// IMAP list wildcards (* and %) and control characters are never valid in a
+// folder name we create or rename to.
+const FORBIDDEN_MAILBOX_CHARS = /[*%\u0000-\u001f\u007f]/;
+const isInbox = (value: unknown) =>
+	typeof value === "string" && value.trim().toUpperCase() === "INBOX";
+
+const mailboxName = (field: string, label: string) =>
+	body(field)
+		.exists({ checkFalsy: true })
+		.withMessage(`${label} is required`)
+		.isString()
+		.withMessage(`${label} must be a string`)
+		.isLength({ min: 1, max: 255 })
+		.withMessage(`${label} must be 1 to 255 characters long`)
+		.custom((value: string) => !FORBIDDEN_MAILBOX_CHARS.test(value))
+		.withMessage(`${label} must not contain *, % or control characters`);
+
 export const validateMailboxOperation = [
 	// Validate the `type` query parameter
 	query("type")
 		.isIn(allowedTypes)
 		.withMessage(`type must be one of ${allowedTypes.join(", ")}`),
 
-	// Always require `mailbox` in the body
+	// Always require `mailbox` in the body. Existing folders may legitimately
+	// contain any character, so only creation is checked for wildcards.
 	body("mailbox")
 		.exists({ checkFalsy: true })
 		.withMessage("mailbox is required")
 		.isString()
 		.withMessage("mailbox must be a string")
-		.isLength({ min: 3 })
-		.withMessage("mailbox must be at least 3 characters long"),
+		.isLength({ min: 1, max: 255 })
+		.withMessage("mailbox must be 1 to 255 characters long")
+		.custom((value: string, { req }) => {
+			const type = req.query?.type;
+			if ((type === "delete" || type === "rename") && isInbox(value)) {
+				throw new Error("INBOX cannot be deleted or renamed");
+			}
+			if (type === "create" && FORBIDDEN_MAILBOX_CHARS.test(value)) {
+				throw new Error("mailbox must not contain *, % or control characters");
+			}
+			return true;
+		}),
 
 	// Conditionally validate `targetMailbox` if `type` is rename
 	oneOf([
@@ -45,11 +73,14 @@ export const validateMailboxOperation = [
 			.equals("rename"),
 		// If type is rename, targetMailbox must be present and a string
 		[
-			body("targetMailbox")
-				.exists({ checkFalsy: true })
-				.withMessage("targetMailbox is required for rename")
-				.isString()
-				.withMessage("targetMailbox must be a string"),
+			mailboxName("targetMailbox", "targetMailbox").custom(
+				(value: string) => {
+					if (isInbox(value)) {
+						throw new Error("Cannot rename a folder to INBOX");
+					}
+					return true;
+				},
+			),
 		],
 	]),
 ];
