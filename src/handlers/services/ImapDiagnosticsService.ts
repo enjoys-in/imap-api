@@ -1,3 +1,4 @@
+import { folderWatcher } from "./FolderWatcher";
 import type { Request, Response } from "express";
 import { imapCache } from "../cache/ImapCacheService";
 import { ImapFactory } from "../factory/ImapFactory";
@@ -39,7 +40,8 @@ export class ImapDiagnosticsService {
 			const mailbox = imapService.getCurrentMailbox();
 			return sendSuccess(res, {
 				connected,
-				idling: connected && Boolean(imapService.isIdling()),
+				idling: connected && imapService.isPushing(),
+				...folderWatcher.cadence(connectionId),
 				currentMailbox: connected && mailbox ? mailbox.path : null,
 				stats: imapService.getConnectionStats(),
 			});

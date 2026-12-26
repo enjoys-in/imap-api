@@ -7,6 +7,8 @@ import {
 } from "../helpers/inboxTabs.helper";
 import { requireIdentity } from "../helpers/mailbox.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
+import { folderWatcher } from "./FolderWatcher";
+import { SYNC_SECTION, syncFrequencyStore } from "./SyncFrequencyStore";
 import { isFilterSection } from "./mailFilters/FilterSettingsStore";
 import { filterSettingsService } from "./mailFilters/FilterSettingsService";
 
@@ -117,6 +119,9 @@ export class UserSettingsService {
 			if (isFilterSection(section) || section === "filters") {
 				return filterSettingsService.get(req, res, section);
 			}
+			if (section === SYNC_SECTION) {
+				return sendSuccess(res, await syncFrequencyStore.load(connectionId));
+			}
 			if (section === INBOX_TABS_SECTION) {
 				return sendSuccess(res, (await this.read(connectionId, section)) ?? null);
 			}
@@ -137,6 +142,11 @@ export class UserSettingsService {
 			const section = String(req.params?.section ?? "");
 			if (isFilterSection(section)) {
 				return filterSettingsService.update(req, res, section);
+			}
+			if (section === SYNC_SECTION) {
+				const settings = await syncFrequencyStore.save(connectionId, req.body);
+				folderWatcher.refresh(connectionId);
+				return sendSuccess(res, settings, "Settings saved");
 			}
 			if (section === INBOX_TABS_SECTION) {
 				const settings = cleanInboxTabSettings(req.body);

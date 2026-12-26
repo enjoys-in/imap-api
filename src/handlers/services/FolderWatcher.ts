@@ -8,6 +8,7 @@ import { type CountedFolder, folderDiffers } from "./folderDiff";
 import { imapEventHub } from "./ImapEventHub";
 import type { FolderStatus, ImapService } from "./ImapService";
 import { ImapStreamEvent } from "./ImapStreamEvent";
+import { ImapCapability } from "./CapabilityManager";
 import { mailboxStorageService } from "./MailboxStorageService";
 import { messageMutationService } from "./MessageMutationService";
 import { messageSyncService } from "./MessageSyncService";
@@ -18,6 +19,7 @@ import {
 	streamPresence,
 } from "./StreamPresence";
 import { announceSync } from "./SyncAnnouncer";
+import { syncFrequencyStore } from "./SyncFrequencyStore";
 import { watchConfig } from "./watchConfig";
 
 const MAX_BACKOFF_STEPS = 6;
@@ -25,6 +27,7 @@ const SWEEP_SLACK = 0.9;
 const MIN_GRACE_MS = 1_000;
 const HOT_SPECIALS = new Set(["Inbox", "Drafts", "Sent"]);
 const INBOX = "INBOX";
+const PUSH_GUARD_MS = 25_000;
 
 export function folderWatchInterval(): number {
 	return watchConfig().sweepMs;
@@ -50,6 +53,12 @@ interface Plan {
 	sweepEvery: number;
 	hotEvery: number;
 	goneInMs: number;
+	relyOnPush: boolean;
+}
+
+export interface WatchCadence {
+	inboxEverySeconds: number | null;
+	foldersEverySeconds: number | null;
 }
 
 interface PathStatus {
@@ -86,6 +95,12 @@ export class FolderWatcher {
 			);
 			this.watches.set(connectionId, created);
 			this.schedule(created);
+			void syncFrequencyStore
+				.load(connectionId)
+				.then(() => this.refresh(connectionId))
+				.catch((error) =>
+					Logging.dev(`[FolderWatcher] ${email}: ${formatImapError(error)}`),
+				);
 			watch = created;
 		}
 		watch.subscribers++;
@@ -101,6 +116,29 @@ export class FolderWatcher {
 			if (owner.subscribers <= 0) {
 				this.stop(owner);
 			}
+		};
+	}
+
+	refresh(connectionId: number): void {
+		const watch = this.watches.get(connectionId);
+		if (watch && !watch.running) {
+			this.schedule(watch);
+		}
+	}
+
+	cadence(connectionId: number): WatchCadence {
+		const watch = this.watches.get(connectionId);
+		const plan = watch ? this.plan(watch) : null;
+		if (!plan || plan.level === "gone") {
+			return { inboxEverySeconds: null, foldersEverySeconds: null };
+		}
+		const folders = Math.round(plan.sweepEvery / 1000);
+		return {
+			inboxEverySeconds:
+				plan.hotEvery && !plan.relyOnPush
+					? Math.round(plan.hotEvery / 1000)
+					: folders,
+			foldersEverySeconds: folders,
 		};
 	}
 
@@ -133,17 +171,29 @@ export class FolderWatcher {
 				sweepEvery: 0,
 				hotEvery: 0,
 				goneInMs: 0,
+				relyOnPush: false,
 			};
 		}
 		const goneAt =
 			(snapshot.lastSeen ?? 0) + config.pingWindowMs * config.maxMissedWindows;
 		const goneInMs = Math.max(0, goneAt - Date.now());
+		const chosenMs = syncFrequencyStore.everyMs(watch.connectionId);
+		if (chosenMs > 0) {
+			return {
+				level: snapshot.level,
+				sweepEvery: Math.max(chosenMs, config.sweepMs),
+				hotEvery: PUSH_GUARD_MS,
+				goneInMs,
+				relyOnPush: true,
+			};
+		}
 		if (snapshot.level === "active") {
 			return {
 				level: "active",
 				sweepEvery: config.sweepMs,
 				hotEvery: config.hotMs,
 				goneInMs,
+				relyOnPush: false,
 			};
 		}
 		return {
@@ -151,6 +201,7 @@ export class FolderWatcher {
 			sweepEvery: config.backgroundMs,
 			hotEvery: 0,
 			goneInMs,
+			relyOnPush: false,
 		};
 	}
 
@@ -190,7 +241,13 @@ export class FolderWatcher {
 			watch.wake = false;
 			return;
 		}
-		const base = plan.hotEvery || plan.sweepEvery;
+		const sweepDueIn = Math.max(
+			MIN_GRACE_MS,
+			watch.lastSweep + plan.sweepEvery - Date.now(),
+		);
+		const base = plan.relyOnPush
+			? Math.min(plan.hotEvery, sweepDueIn)
+			: plan.hotEvery || plan.sweepEvery;
 		const paced = base * Math.min(1 + watch.failures, MAX_BACKOFF_STEPS);
 		const delay = watch.wake ? 0 : Math.min(paced, plan.goneInMs + 5);
 		watch.wake = false;
@@ -215,6 +272,10 @@ export class FolderWatcher {
 		try {
 			const now = Date.now();
 			const sweep = now - watch.lastSweep >= plan.sweepEvery * SWEEP_SLACK;
+			if (plan.relyOnPush && !sweep && !(await this.needsInboxCheck(watch))) {
+				watch.failures = 0;
+				return;
+			}
 			await this.check(watch, plan, sweep);
 			if (sweep) {
 				watch.lastSweep = now;
@@ -230,6 +291,16 @@ export class FolderWatcher {
 			watch.running = false;
 			this.schedule(watch);
 		}
+	}
+
+	private async needsInboxCheck(watch: Watch): Promise<boolean> {
+		const imap = await getAuthenticatedImapService(
+			watch.email,
+			watch.connectionId,
+		);
+		return (
+			imap.capabilities.supports(ImapCapability.IDLE) && !imap.isPushing(INBOX)
+		);
 	}
 
 	private publish(watch: Watch) {

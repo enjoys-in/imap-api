@@ -1004,6 +1004,15 @@ export class ImapService {
 		return this.client.idling;
 	}
 
+	isPushing(path?: string): boolean {
+		const mailbox = this.client.mailbox;
+		return (
+			this.isIdling() &&
+			this._capabilities.supports(ImapCapability.IDLE) &&
+			(!path || (Boolean(mailbox) && (mailbox as { path: string }).path === path))
+		);
+	}
+
 	/**
 	 * Get the currently selected mailbox (or false if none).
 	 */
