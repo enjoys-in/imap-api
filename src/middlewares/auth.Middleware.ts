@@ -52,10 +52,12 @@ export class JwtAuth {
 			}
 
 			const authHeader =
-				req.cookies?.access_token ||
+				// An explicit token (header or ?token, e.g. EventSource) names the account;
+				// the shared cookie belongs to whichever mailbox signed in last.
 				(req.headers.authorization as string) ||
 				(req.query?.token as string) ||
 				(req.query?.access_token as string) ||
+				req.cookies?.access_token ||
 				null;
 
 			if (!authHeader) {
@@ -121,10 +123,12 @@ export class JwtAuth {
 	static Me(req: Request, res: Response, next: NextFunction) {
 		try {
 			const authHeader =
-				req.cookies?.access_token ||
+				// An explicit token (header or ?token, e.g. EventSource) names the account;
+				// the shared cookie belongs to whichever mailbox signed in last.
 				(req.headers.authorization as string) ||
 				(req.query?.token as string) ||
 				(req.query?.access_token as string) ||
+				req.cookies?.access_token ||
 				null;
 
 			if (!authHeader) {
