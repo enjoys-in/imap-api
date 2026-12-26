@@ -4,6 +4,7 @@ import type { Request, Response } from "express";
 import { sendError, sendSuccess } from "../helpers/response.helper";
 import { imapAuthService } from "../services/ImapAuthService";
 import { imapDiagnosticsService } from "../services/ImapDiagnosticsService";
+import { imapDraftService } from "../services/ImapDraftService";
 import { imapEmailService } from "../services/ImapEmailService";
 import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
@@ -169,6 +170,16 @@ class ImapController {
 
 	async sendEmail(req: Request, res: Response) {
 		return imapSendService.sendEmail(req, res);
+	}
+
+	// ── Drafts ──
+
+	async saveDraft(req: Request, res: Response) {
+		return imapDraftService.saveDraft(req, res);
+	}
+
+	async updateDraft(req: Request, res: Response) {
+		return imapDraftService.updateDraft(req, res);
 	}
 
 	// ── Real-Time IDLE Streaming ──

@@ -2,6 +2,7 @@ import ImapController from "@/handlers/controllers/imap.controller";
 import { imapAuthService } from "@/handlers/services/ImapAuthService";
 import { imapEmailService } from "@/handlers/services/ImapEmailService";
 import { imapMailboxService } from "@/handlers/services/ImapMailboxService";
+import { imapDraftService } from "@/handlers/services/ImapDraftService";
 import { imapSendService } from "@/handlers/services/ImapSendService";
 import { imapThreadService } from "@/handlers/services/ImapThreadService";
 import { z } from "zod";
@@ -95,7 +96,7 @@ export const mcpTools: McpToolDefinition[] = [
 		name: "list_emails",
 		title: "List emails",
 		description:
-			"Lists a page of message summaries in a folder, newest first. Use get_email_body to read one.",
+			"Lists a page of message summaries in a folder, newest first unless sort/order say otherwise. Use get_email_body to read one.",
 		input: {
 			folder: optionalFolder,
 			page: z.number().int().min(1).optional().describe("1-based page number."),
@@ -106,9 +107,16 @@ export const mcpTools: McpToolDefinition[] = [
 				.max(200)
 				.optional()
 				.describe("Messages per page, default 50."),
+			sort: z
+				.enum(["date", "arrival", "from", "subject", "size", "to"])
+				.optional()
+				.describe("Sort key, default date."),
+			order: z.enum(["asc", "desc"]).optional().describe("Default desc."),
 		},
 		handler: (req, res) => imapEmailService.loadEmails(req, res),
-		request: ({ folder, page, limit }) => ({ query: { folder, page, limit } }),
+		request: ({ folder, page, limit, sort, order }) => ({
+			query: { folder, page, limit, sort, order },
+		}),
 		readOnly: true,
 	}),
 	defineTool({
@@ -233,6 +241,12 @@ export const mcpTools: McpToolDefinition[] = [
 				.string()
 				.optional()
 				.describe("References header of the message being answered, so the reply stays in its thread."),
+			draftUid: z
+				.number()
+				.int()
+				.positive()
+				.optional()
+				.describe("UID of the draft this message was written from; removed after sending."),
 		},
 		handler: (req, res) => imapSendService.sendEmail(req, res),
 		request: (args) => ({ body: args }),
@@ -282,11 +296,56 @@ export const mcpTools: McpToolDefinition[] = [
 		name: "delete_emails",
 		title: "Delete emails permanently",
 		description:
-			"PERMANENTLY deletes messages from the server; they do not go to Trash and cannot be recovered. To keep them recoverable, use move_emails with the Trash folder instead.",
+			"PERMANENTLY deletes messages from the server; they do not go to Trash and cannot be recovered. To keep them recoverable, use trash_emails instead.",
+		input: { folder, uids },
+		handler: (req, res) => imapEmailService.moveToTrash(req, res),
+		request: ({ folder, uids }) => ({ body: { folder, uids, permanent: true } }),
+		destructive: true,
+	}),
+	defineTool({
+		name: "trash_emails",
+		title: "Move emails to Trash",
+		description:
+			"Moves messages to the Trash folder, where they can be recovered. Messages already in Trash, or on an account without a Trash folder, are deleted permanently; the result's `permanent` field says which happened.",
 		input: { folder, uids },
 		handler: (req, res) => imapEmailService.moveToTrash(req, res),
 		request: ({ folder, uids }) => ({ body: { folder, uids } }),
-		destructive: true,
+	}),
+	defineTool({
+		name: "save_draft",
+		title: "Save a draft",
+		description:
+			"Saves a message in the Drafts folder without sending it. Pass replaceUid to save a new version of an existing draft. Send it later with send_email and draftUid.",
+		input: {
+			to: recipients.optional().describe("One address or a list; may be left empty in a draft."),
+			cc: recipients.optional(),
+			bcc: recipients.optional(),
+			subject: z.string().optional(),
+			bodyText: z.string().optional().describe("Plain-text body."),
+			bodyHtml: z.string().optional().describe("HTML body."),
+			replyToMessageId: z
+				.string()
+				.optional()
+				.describe("Message-ID header of the message being answered."),
+			references: z
+				.string()
+				.optional()
+				.describe("References header of the message being answered."),
+			replaceUid: z
+				.number()
+				.int()
+				.positive()
+				.optional()
+				.describe("UID of an earlier version in Drafts to replace."),
+		},
+		handler: (req, res) =>
+			req.params?.uid
+				? imapDraftService.updateDraft(req, res)
+				: imapDraftService.saveDraft(req, res),
+		request: ({ replaceUid, ...body }) => ({
+			body,
+			...(replaceUid ? { params: { uid: String(replaceUid) } } : {}),
+		}),
 	}),
 	defineTool({
 		name: "get_automatic_replies",

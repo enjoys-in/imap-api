@@ -44,7 +44,7 @@ export class MailboxStorageService {
 		await messageStorageService.deleteAll(mailbox.id);
 		await this.mailboxRepo.update(
 			{ id: mailbox.id },
-			{ synced_uid_next: null, uid_next: null },
+			{ synced_uid_next: null, uid_next: null, synced_modseq: null },
 		);
 		try {
 			const owner = await this.connectionRepo.findOne({

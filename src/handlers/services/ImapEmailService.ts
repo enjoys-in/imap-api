@@ -15,6 +15,7 @@ import {
 	resolveTarget,
 	settleMutation,
 } from "../helpers/mailbox.helper";
+import { findTrashFolder } from "../helpers/folder.helper";
 import { readText } from "../helpers/mailbox.resolver";
 import { normalizeEmailBody } from "../helpers/mime.helper";
 import {
@@ -26,7 +27,7 @@ import { parseSearchQueryString } from "../helpers/search.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
-import type { ImapService } from "./ImapService";
+import type { EmailSummary, ImapService } from "./ImapService";
 import { messageSyncService } from "./MessageSyncService";
 
 interface LoadEmailsQuery {
@@ -36,6 +37,124 @@ interface LoadEmailsQuery {
 	offset?: string;
 	limit?: string;
 	source?: string;
+	sort?: string;
+	order?: string;
+}
+
+type SortKey = "ARRIVAL" | "DATE" | "FROM" | "SUBJECT" | "SIZE" | "TO";
+
+const SORT_KEYS: Record<string, SortKey | undefined> = {
+	date: "DATE",
+	arrival: "ARRIVAL",
+	from: "FROM",
+	subject: "SUBJECT",
+	size: "SIZE",
+	to: "TO",
+};
+
+/** Messages sorted client-side: at most this many newest ones are considered. */
+const CLIENT_SORT_WINDOW = 2000;
+
+interface SortRequest {
+	key: SortKey;
+	reverse: boolean;
+}
+
+/** `sort`/`order` from a request; null for the default (newest first by date). */
+function readSort(sort: unknown, order: unknown): SortRequest | null {
+	const key = SORT_KEYS[String(sort ?? "date").toLowerCase()];
+	if (!key) {
+		throw new Error("sort must be one of date, arrival, from, subject, size, to");
+	}
+	const reverse = String(order ?? "desc").toLowerCase() !== "asc";
+	return key === "DATE" && reverse ? null : { key, reverse };
+}
+
+/** RFC 5256 base subject, close enough for ordering. */
+function sortSubject(subject: unknown): string {
+	return String(subject ?? "")
+		.replace(/^\s*((re|fwd?|aw|wg|sv|vs)(\[\d+\])?\s*:\s*)+/i, "")
+		.trim()
+		.toLowerCase();
+}
+
+function sortValue(message: EmailSummary, key: SortKey): string | number {
+	switch (key) {
+		case "ARRIVAL":
+			return message.uid;
+		case "DATE":
+			return message.date ? new Date(message.date).getTime() || 0 : 0;
+		case "SIZE":
+			return Number(message.size) || 0;
+		case "SUBJECT":
+			return sortSubject(message.subject);
+		case "FROM":
+			return String(message.from ?? "").toLowerCase();
+		case "TO":
+			return String(message.to ?? "").toLowerCase();
+	}
+}
+
+function sortClientSide(messages: EmailSummary[], sort: SortRequest): EmailSummary[] {
+	const direction = sort.reverse ? -1 : 1;
+	return [...messages].sort((a, b) => {
+		const left = sortValue(a, sort.key);
+		const right = sortValue(b, sort.key);
+		const order =
+			typeof left === "number" && typeof right === "number"
+				? left - right
+				: String(left).localeCompare(String(right));
+		// Ties fall back to arrival order, as RFC 5256 does.
+		return (order || a.uid - b.uid) * direction;
+	});
+}
+
+/** Fetch UIDs and return the summaries in exactly that order. */
+async function fetchInOrder(
+	imap: ImapService,
+	path: string,
+	uids: number[],
+): Promise<EmailSummary[]> {
+	const found = await imap.fetchDetailedMessagesByUids(path, uids);
+	const byUid = new Map(found.map((message) => [message.uid, message]));
+	return uids
+		.map((uid) => byUid.get(uid))
+		.filter((message): message is EmailSummary => Boolean(message));
+}
+
+/**
+ * One page of a folder in a non-default order: server SORT when offered,
+ * otherwise sorted here over the newest CLIENT_SORT_WINDOW messages.
+ */
+async function sortedPage(
+	imap: ImapService,
+	path: string,
+	sort: SortRequest,
+	offset: number,
+	limit: number,
+) {
+	const serverOrder = await imap.serverSort(path, sort.key, sort.reverse);
+	if (serverOrder) {
+		const pageUids = serverOrder.slice(offset, offset + limit);
+		return {
+			emails: await fetchInOrder(imap, path, pageUids),
+			totalCount: serverOrder.length,
+			hasMore: offset + pageUids.length < serverOrder.length,
+			sortSource: "server" as const,
+			windowComplete: true,
+		};
+	}
+	const window = await imap.selectMailbox(path, 0, CLIENT_SORT_WINDOW);
+	const ordered = sortClientSide(window.emails, sort);
+	return {
+		emails: ordered.slice(offset, offset + limit),
+		totalCount: window.totalCount,
+		hasMore: offset + limit < ordered.length,
+		uidNext: window.uidNext,
+		uidValidity: window.uidValidity,
+		sortSource: "client" as const,
+		windowComplete: window.totalCount <= CLIENT_SORT_WINDOW,
+	};
 }
 
 interface TransferRequestBody {
@@ -60,6 +179,10 @@ type FlagAction = (
 ) => Promise<unknown>;
 
 const BULK_FLAG_THRESHOLD = 100;
+
+function readFlag(value: unknown): boolean {
+	return value === true || value === "true" || value === "1";
+}
 
 /** Standard IMAP4rev1 SEARCH keys (RFC 3501 6.4.4) a client may send as an object. */
 const PORTABLE_SEARCH_KEYS = new Set([
@@ -131,19 +254,22 @@ export class ImapEmailService {
 					? Math.max(0, Number(query.offset) || 0)
 					: (page - 1) * limit;
 
+			const sort = readSort(query.sort, query.order);
 			const { email, connectionId } = requireIdentity(req);
 			const [imapService, mailbox] = await Promise.all([
 				getAuthenticatedImapService(email, connectionId),
 				resolveMailbox(connectionId, query.folder ?? query.folderId),
 			]);
-			const emails = await messageSyncService.getPage(
-				imapService,
-				connectionId,
-				mailbox.path,
-				offset,
-				limit,
-				{ stored: query.source === "stored" },
-			);
+			const emails = sort
+				? await sortedPage(imapService, mailbox.path, sort, offset, limit)
+				: await messageSyncService.getPage(
+						imapService,
+						connectionId,
+						mailbox.path,
+						offset,
+						limit,
+						{ stored: query.source === "stored" },
+					);
 			const cleanObject = cleanBigIntJson(emails);
 			const enrichedEmails = enrichEmailList(
 				cleanObject.emails || [],
@@ -240,33 +366,71 @@ export class ImapEmailService {
 		}
 	}
 
+	/**
+	 * DELETE /emails: move messages to the SPECIAL-USE \Trash folder, so they
+	 * can be recovered. They are removed for good instead when
+	 * `permanent=true`, when they already are in Trash, or when the account has
+	 * no Trash folder; the response's `permanent` says which happened.
+	 */
 	async moveToTrash(req: Request, res: Response) {
 		try {
 			const deleteAll = req.query?.all === "true";
 			const scope = await resolveMessageScope(req, {
 				requireUids: !deleteAll,
 			});
-			const source = { path: scope.mailbox.path, removed: scope.uids };
+			const source = scope.mailbox.path;
+			const trash = findTrashFolder(await scope.imap.listMailboxes());
+			const permanent =
+				readFlag(req.query?.permanent ?? req.body?.permanent) ||
+				!trash ||
+				trash.path === source;
+			const destination = permanent ? null : (trash?.path ?? null);
 
 			if (deleteAll) {
-				const job = ImapJobProcessor.dispatch(ImapJobType.DELETE_ALL_MESSAGES, {
-					userEmail: scope.email,
-					connectionId: scope.connectionId,
-					mailbox: source.path,
-				});
-				return sendAccepted(res, "Delete-all dispatched as background job", {
-					jobId: job.id,
-					status: job.status,
-				});
+				const job = destination
+					? ImapJobProcessor.dispatch(ImapJobType.MOVE_ALL_MESSAGES, {
+							userEmail: scope.email,
+							connectionId: scope.connectionId,
+							fromMailbox: source,
+							toMailbox: destination,
+						})
+					: ImapJobProcessor.dispatch(ImapJobType.DELETE_ALL_MESSAGES, {
+							userEmail: scope.email,
+							connectionId: scope.connectionId,
+							mailbox: source,
+						});
+				return sendAccepted(
+					res,
+					destination
+						? `Moving everything in ${source} to ${destination} as a background job`
+						: "Delete-all dispatched as background job",
+					{
+						jobId: job.id,
+						status: job.status,
+						permanent: !destination,
+						trash: destination,
+					},
+				);
 			}
 
-			await scope.imap.deleteMessages(scope.uids, source.path);
+			if (destination) {
+				await scope.imap.moveMessage(scope.uids, source, destination);
+			} else {
+				await scope.imap.deleteMessages(scope.uids, source);
+			}
 			const result = await settleMutation(scope, {
-				reason: "delete",
-				source,
-				refreshQuota: true,
+				reason: destination ? "move" : "delete",
+				source: { path: source, removed: scope.uids },
+				...(destination
+					? { target: { path: destination, count: scope.uids.length } }
+					: {}),
+				refreshQuota: !destination,
 			});
-			return sendSuccess(res, result);
+			return sendSuccess(res, {
+				...result,
+				permanent: !destination,
+				trash: destination,
+			});
 		} catch (error) {
 			return sendError(res, error);
 		}
@@ -445,15 +609,44 @@ export class ImapEmailService {
 				return sendSuccess(res, { emails: [], totalCount: 0, uids: [] });
 			}
 
-			// Sort newest first
-			const sortedUids = [...foundUids].sort((a, b) => b - a);
-			const targetUids = sortedUids.slice(0, limit);
-
-			// Fetch detailed message headers & attachment metadata for matching UIDs
-			const rawMessages = await imapService.fetchDetailedMessagesByUids(
-				mailbox.path,
-				targetUids,
+			const sort = readSort(
+				req.query?.sort ?? req.body?.sort,
+				req.query?.order ?? req.body?.order,
 			);
+			let rawMessages: EmailSummary[];
+			let sortSource: "default" | "server" | "client" = "default";
+			if (!sort) {
+				// Newest first
+				const targetUids = [...foundUids].sort((a, b) => b - a).slice(0, limit);
+				rawMessages = await imapService.fetchDetailedMessagesByUids(
+					mailbox.path,
+					targetUids,
+				);
+			} else {
+				const serverOrder = await imapService.serverSort(
+					mailbox.path,
+					sort.key,
+					sort.reverse,
+					imapSearchQuery,
+				);
+				if (serverOrder) {
+					sortSource = "server";
+					rawMessages = await fetchInOrder(
+						imapService,
+						mailbox.path,
+						serverOrder.slice(0, limit),
+					);
+				} else {
+					sortSource = "client";
+					const newest = [...foundUids]
+						.sort((a, b) => b - a)
+						.slice(0, CLIENT_SORT_WINDOW);
+					rawMessages = sortClientSide(
+						await imapService.fetchDetailedMessagesByUids(mailbox.path, newest),
+						sort,
+					).slice(0, limit);
+				}
+			}
 
 			let enrichedEmails = enrichEmailList(
 				cleanBigIntJson(rawMessages),
@@ -481,6 +674,10 @@ export class ImapEmailService {
 				emails: enrichedEmails,
 				totalCount: foundUids.length,
 				uids: foundUids,
+				sortSource,
+				...(sortSource === "client"
+					? { windowComplete: foundUids.length <= CLIENT_SORT_WINDOW }
+					: {}),
 			});
 		} catch (error) {
 			return sendError(res, error);

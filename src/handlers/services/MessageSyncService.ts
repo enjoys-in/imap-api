@@ -1,4 +1,5 @@
-import type { MailboxEntity, MessageEntity } from "@/factory/entities";
+import { MailboxEntity, type MessageEntity } from "@/factory/entities";
+import { InjectRepository } from "@/factory/typeorm";
 import type { EmailSummary, ImapService, MailboxSession } from "./ImapService";
 import { mailboxStorageService } from "./MailboxStorageService";
 import {
@@ -11,6 +12,8 @@ const NEW_MESSAGE_CHUNK = 500;
 const RECONCILE_WINDOW = 100;
 const SYNC_WINDOW = 50;
 const MAX_PASSES = 25;
+/** Stored rows re-read per chunk when establishing a CONDSTORE baseline. */
+const BASELINE_CHUNK = 500;
 
 const toStored = (message: EmailSummary): StoredMessageInput => ({
 	uid: message.uid,
@@ -293,15 +296,13 @@ export class MessageSyncService {
 							(message) => previousNext !== null && message.uid >= previousNext,
 						);
 
-			const rows = await messageStorageService.getPage(
-				mailbox.id,
-				0,
-				RECONCILE_WINDOW,
-			);
-			const { removed, updated } = await this.reconcile(
+			const { removed, updated, modseqSafe } = await this.refreshStored(
+				imap,
 				box,
-				mailbox.id,
-				rows.filter((row) => !fresh.has(row.uid)),
+				mailbox,
+				fresh,
+				cursor,
+				epochReset,
 			);
 
 			const unseen = exists === 0 ? [] : await box.search({ seen: false });
@@ -327,6 +328,14 @@ export class MessageSyncService {
 				},
 				{ epochHandled: true },
 			);
+			// Only now is every stored message known to match the server as of
+			// highestModseq; the next sync can ask for changes since then.
+			if (modseqSafe && highestModseq) {
+				await InjectRepository(MailboxEntity).update(
+					{ id: mailbox.id },
+					{ synced_modseq: highestModseq },
+				);
+			}
 
 			return {
 				path,
@@ -344,6 +353,124 @@ export class MessageSyncService {
 				uidValidity,
 			};
 		});
+	}
+
+	/**
+	 * Bring stored flags and removals up to date.
+	 *
+	 * With CONDSTORE and a trustworthy baseline (synced_modseq from an
+	 * unbroken run of syncs), one FETCH ... CHANGEDSINCE covers the whole
+	 * folder, and with QRESYNC its VANISHED list covers removals. Without a
+	 * baseline the newest RECONCILE_WINDOW rows are diffed as before; when
+	 * CONDSTORE is on, every stored row is diffed once so a baseline can be
+	 * recorded.
+	 */
+	private async refreshStored(
+		imap: ImapService,
+		box: MailboxSession,
+		mailbox: MailboxEntity,
+		fresh: Set<number>,
+		cursor: number | null,
+		epochReset: boolean,
+	): Promise<{
+		removed: number[];
+		updated: { uid: number; flags: string[] }[];
+		modseqSafe: boolean;
+	}> {
+		const asModseq = (value: unknown): bigint | null => {
+			try {
+				return value === null || value === undefined || value === ""
+					? null
+					: BigInt(String(value));
+			} catch {
+				return null;
+			}
+		};
+		const baselineValue =
+			!epochReset && cursor !== null ? asModseq(mailbox.synced_modseq) : null;
+		const baseline = baselineValue !== null ? baselineValue.toString() : null;
+		const currentValue = asModseq(box.info.highestModseq);
+		const current = currentValue !== null ? currentValue.toString() : null;
+
+		if (baseline && current && baselineValue !== null && currentValue !== null) {
+			if (currentValue <= baselineValue) {
+				// Nothing changed in the folder since the last full reconcile.
+				return { removed: [], updated: [], modseqSafe: true };
+			}
+			const changes = await imap.changesSinceInSelected(baseline);
+			if (changes) {
+				const updated = [...changes.flags]
+					.filter(([uid]) => !fresh.has(uid))
+					.map(([uid, flags]) => ({ uid, flags }));
+				await messageStorageService.updateFlags(mailbox.id, updated);
+				let removed = changes.vanished.filter((uid) => !fresh.has(uid));
+				await messageStorageService.deleteUids(mailbox.id, removed);
+				if (!changes.vanishedReported) {
+					// CONDSTORE alone does not report expunges: diff the recent rows.
+					const rows = await messageStorageService.getPage(
+						mailbox.id,
+						0,
+						RECONCILE_WINDOW,
+					);
+					const window = await this.reconcile(
+						box,
+						mailbox.id,
+						rows.filter((row) => !fresh.has(row.uid)),
+					);
+					removed = [...new Set([...removed, ...window.removed])];
+				}
+				return { removed, updated, modseqSafe: true };
+			}
+		}
+
+		if (current && imap.condstoreEnabled()) {
+			return { ...(await this.reconcileAll(box, mailbox.id, fresh)), modseqSafe: true };
+		}
+
+		const rows = await messageStorageService.getPage(
+			mailbox.id,
+			0,
+			RECONCILE_WINDOW,
+		);
+		return {
+			...(await this.reconcile(
+				box,
+				mailbox.id,
+				rows.filter((row) => !fresh.has(row.uid)),
+			)),
+			modseqSafe: false,
+		};
+	}
+
+	/** Diff every stored row against the server, chunk by chunk. */
+	private async reconcileAll(
+		box: MailboxSession,
+		mailboxId: number,
+		fresh: Set<number>,
+	): Promise<{ removed: number[]; updated: { uid: number; flags: string[] }[] }> {
+		const removed: number[] = [];
+		const updated: { uid: number; flags: string[] }[] = [];
+		const rows: MessageEntity[] = [];
+		for (let offset = 0; ; offset += BASELINE_CHUNK) {
+			const page = await messageStorageService.getPage(
+				mailboxId,
+				offset,
+				BASELINE_CHUNK,
+			);
+			rows.push(...page);
+			if (page.length < BASELINE_CHUNK) break;
+		}
+		const pending = rows.filter((row) => !fresh.has(row.uid));
+		for (let i = 0; i < pending.length; i += BASELINE_CHUNK) {
+			const result = await this.reconcile(
+				box,
+				mailboxId,
+				pending.slice(i, i + BASELINE_CHUNK),
+			);
+			removed.push(...result.removed);
+			updated.push(...result.updated);
+		}
+		return { removed, updated };
 	}
 
 	private async resetIfStale(

@@ -77,6 +77,14 @@ export class MailboxEntity {
 	})
 	synced_uid_next!: number | null;
 
+	/**
+	 * HIGHESTMODSEQ (RFC 7162) at which the stored messages were last fully
+	 * reconciled. Only MessageSyncService writes it; highest_modseq above is
+	 * the server's latest value, which other writers refresh freely.
+	 */
+	@Column({ type: "varchar", length: 100, nullable: true })
+	synced_modseq!: string | null;
+
 	@CreateDateColumn({ name: "created_at" })
 	created_at!: Date;
 

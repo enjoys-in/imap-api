@@ -70,6 +70,9 @@ router.get("/emails/:uid/attachments/:part", ImapController.downloadAttachment);
 router.delete("/emails", ImapController.moveToTrash);
 router.delete("/emails/:uid", ImapController.moveToTrash);
 router.post("/send-email", ImapController.sendEmail);
+// ── Drafts ──
+router.post("/drafts", ImapController.saveDraft);
+router.put("/drafts/:uid", ImapController.updateDraft);
 // ── Conversations (threads) ──
 router.get("/threads", ImapController.listThreads);
 router.get("/threads/:uid", ImapController.getThread);

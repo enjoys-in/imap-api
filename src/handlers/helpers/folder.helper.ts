@@ -139,18 +139,49 @@ export function getFolderSortRank(special: string, index = 0): number {
 	}
 }
 
-const SENT_LEAF_NAMES = ["sent", "sent items", "sent messages", "sent mail"];
+type ListedFolder = {
+	path: string;
+	delimiter?: string | null;
+	specialUse?: string;
+};
 
 /**
- * The Sent folder from a LIST response: the SPECIAL-USE \Sent flag first
- * (RFC 6154), then a folder whose last path segment is a well-known Sent name.
+ * A role folder from a LIST response: the RFC 6154 SPECIAL-USE flag first,
+ * then a folder whose last path segment is one of the well-known names.
  */
-export function findSentFolder<
-	T extends { path: string; delimiter?: string | null; specialUse?: string },
->(boxes: T[]): T | undefined {
-	const flagged = boxes.find((box) => box.specialUse === "\\Sent");
+function findRoleFolder<T extends ListedFolder>(
+	boxes: T[],
+	flag: string,
+	leafNames: string[],
+): T | undefined {
+	const flagged = boxes.find((box) => box.specialUse === flag);
 	if (flagged) return flagged;
 	return boxes.find((box) =>
-		SENT_LEAF_NAMES.includes(folderLeaf(box.path, box.delimiter).toLowerCase()),
+		leafNames.includes(folderLeaf(box.path, box.delimiter).toLowerCase()),
 	);
+}
+
+/** The Sent folder (\\Sent, then Sent / Sent Items / Sent Messages / Sent Mail). */
+export function findSentFolder<T extends ListedFolder>(boxes: T[]): T | undefined {
+	return findRoleFolder(boxes, "\\Sent", [
+		"sent",
+		"sent items",
+		"sent messages",
+		"sent mail",
+	]);
+}
+
+/** The Trash folder (\\Trash, then Trash / Deleted Items / Deleted Messages / Bin). */
+export function findTrashFolder<T extends ListedFolder>(boxes: T[]): T | undefined {
+	return findRoleFolder(boxes, "\\Trash", [
+		"trash",
+		"deleted items",
+		"deleted messages",
+		"bin",
+	]);
+}
+
+/** The Drafts folder (\\Drafts, then Drafts / Draft). */
+export function findDraftsFolder<T extends ListedFolder>(boxes: T[]): T | undefined {
+	return findRoleFolder(boxes, "\\Drafts", ["drafts", "draft"]);
 }
