@@ -14,6 +14,7 @@ import { imapThreadService } from "../services/ImapThreadService";
 import { messageSourceService } from "../services/MessageSourceService";
 import { mcpTokenApiService } from "../services/McpTokenService";
 import { pushApiService } from "../services/PushApiService";
+import { preferencesService } from "../services/PreferencesService";
 import { userSettingsService } from "../services/UserSettingsService";
 import { vacationSenderService } from "../services/VacationSenderService";
 
@@ -82,6 +83,14 @@ class ImapController {
 	}
 
 	// ── Per-account web app settings ──
+
+	async getPreferences(req: Request, res: Response) {
+		return preferencesService.get(req, res);
+	}
+
+	async updatePreferences(req: Request, res: Response) {
+		return preferencesService.update(req, res);
+	}
 
 	async getSettings(req: Request, res: Response) {
 		return userSettingsService.get(req, res);

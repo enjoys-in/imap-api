@@ -67,6 +67,9 @@ router.post("/accounts", ImapController.validateNewUser);
 router.post("/accounts/test", ImapController.testAccount);
 router.patch("/accounts/:id", ImapController.updateAccount);
 router.delete("/accounts/:id", ImapController.deleteAccount);
+router.get("/preferences", ImapController.getPreferences);
+router.patch("/preferences", ImapController.updatePreferences);
+
 // ── Per-account settings (general, mail, rules) ──
 router.get("/settings/:section", ImapController.getSettings);
 router.patch("/settings/:section", ImapController.updateSettings);

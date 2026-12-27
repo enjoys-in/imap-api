@@ -9,4 +9,5 @@ export enum ImapStreamEvent {
 	SYNC_FOLDER = "sync:folder",
 	SYNC_COMPLETE = "sync:complete",
 	JOB_STATUS = "job:status",
+	PREFERENCES_CHANGE = "preferences:change",
 }

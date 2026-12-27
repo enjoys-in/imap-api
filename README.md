@@ -82,6 +82,11 @@ message to use the provider button instead.
   first); `DELETE /accounts/:id` removes the account and everything stored for
   it, not the mailbox itself. `POST /accounts` signs in to another account,
   like `/validate`.
+- **Preferences.** `GET /preferences` returns `{ settings, revision }`: every web app
+  setting of the account, one row per account in `account_preferences` (jsonb).
+  `PATCH /preferences` with `{ "settings": { "general": { "density": "compact" } } }`
+  changes only the keys it is given; `null` removes a key and lists are replaced
+  whole. Other open devices get a `preferences:change` event on the stream.
 - **Settings.** `GET/PATCH/PUT /settings/general|mail` keep web app settings
   per account (unknown keys are rejected); `GET/PUT /settings/rules` stores the
   mail rules list.
@@ -101,7 +106,7 @@ npx typeorm migration:run -d build/app/config/Datasource.js
 ```
 
 The migrations add the mail OAuth columns, threading headers on stored
-messages, the `user_settings` table, makes `email_connections.imap_username` unique
+messages, the `user_settings` and `account_preferences` tables, makes `email_connections.imap_username` unique
 ignoring case (it stops and lists any logins that differ only by case, so you
 can merge them first), widens `mailboxes.uid_next` to bigint, adds
 `mailboxes.synced_modseq` and `oauth_grants.redirect_uri_explicit`, and makes
