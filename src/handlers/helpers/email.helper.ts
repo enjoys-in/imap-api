@@ -78,6 +78,9 @@ export function enrichMailboxList(
 	);
 }
 
+/** IMAP keyword the web app sets on pinned messages. */
+const PINNED_KEYWORD = "$Pinned";
+
 /**
  * Enriches raw message metadata from IMAP server into standard frontend schema.
  */
@@ -139,6 +142,7 @@ export function enrichEmailList(
 			attachments,
 			isRead,
 			isFlagged,
+			isPinned: flagsArr.includes(PINNED_KEYWORD),
 			isAnswered: flagsArr.includes("\\Answered"),
 			isForwarded:
 				flagsArr.includes("$Forwarded") || flagsArr.includes("Forwarded"),
