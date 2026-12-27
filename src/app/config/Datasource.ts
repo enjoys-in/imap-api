@@ -2,6 +2,7 @@ import { DataSource } from "typeorm";
 import { PostgresQueryRunner } from "typeorm/driver/postgres/PostgresQueryRunner";
 import { __CONFIG__ } from ".";
 import {
+	AccountPreferencesEntity,
 	AutomaticReplyEntity,
 	ImapUsersEmailConnectionEntity,
 	MailboxEntity,
@@ -52,6 +53,7 @@ export const AppDataSource = new DataSource({
 	synchronize: __CONFIG__.APP.APP_ENV === "DEV",
 	logging: false,
 	entities: [
+		AccountPreferencesEntity,
 		AutomaticReplyEntity,
 		ImapUsersEmailConnectionEntity,
 		MailboxEntity,

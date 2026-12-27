@@ -1,3 +1,4 @@
+export * from "./account_preferences.entity";
 export * from "./auto_reply.entity";
 export * from "./imap.entity";
 export * from "./mailbox.entity";
