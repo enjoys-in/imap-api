@@ -14,6 +14,7 @@ import { imapThreadService } from "../services/ImapThreadService";
 import { messageSourceService } from "../services/MessageSourceService";
 import { mcpTokenApiService } from "../services/McpTokenService";
 import { pushApiService } from "../services/PushApiService";
+import { calendarSmtpService } from "../services/CalendarSmtpService";
 import { preferencesService } from "../services/PreferencesService";
 import { userSettingsService } from "../services/UserSettingsService";
 import { vacationSenderService } from "../services/VacationSenderService";
@@ -83,6 +84,10 @@ class ImapController {
 	}
 
 	// ── Per-account web app settings ──
+
+	async useAccountSmtpForCalendar(req: Request, res: Response) {
+		return calendarSmtpService.useAccountSmtp(req, res);
+	}
 
 	async getPreferences(req: Request, res: Response) {
 		return preferencesService.get(req, res);

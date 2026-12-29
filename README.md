@@ -82,6 +82,10 @@ message to use the provider button instead.
   first); `DELETE /accounts/:id` removes the account and everything stored for
   it, not the mailbox itself. `POST /accounts` signs in to another account,
   like `/validate`.
+- **Calendar sending.** `POST /calendar/use-account-smtp` with `{ calendarId }` gives
+  that calendar the account's own SMTP server (tested first by the calendar server). The
+  password goes server to server and never reaches the browser. Needs `CALENDAR_API_URL`
+  (the calendar server's address); Google and Microsoft sign-ins cannot share their login.
 - **Preferences.** `GET /preferences` returns `{ settings, revision }`: every web app
   setting of the account, one row per account in `account_preferences` (jsonb).
   `PATCH /preferences` with `{ "settings": { "general": { "density": "compact" } } }`

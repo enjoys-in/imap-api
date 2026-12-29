@@ -65,6 +65,7 @@ router.get("/accounts", ImapController.listAccounts);
 // Adding an account signs in to it, exactly like /validate.
 router.post("/accounts", ImapController.validateNewUser);
 router.post("/accounts/test", ImapController.testAccount);
+router.post("/calendar/use-account-smtp", ImapController.useAccountSmtpForCalendar);
 router.patch("/accounts/:id", ImapController.updateAccount);
 router.delete("/accounts/:id", ImapController.deleteAccount);
 router.get("/preferences", ImapController.getPreferences);

@@ -46,6 +46,9 @@ const __config = {
 		DB_PASS: process.env.DB_PASS || "",
 		DB_PORT: Number(process.env.DB_PORT) || 5432,
 	},
+	CALENDAR: {
+		API_URL: (process.env.CALENDAR_API_URL || "").replace(/\/+$/, ""),
+	},
 	SMTP_SETTINGS: {
 		SMTP_HOST: process.env.SMTP_HOST || "",
 		SMTP_TYPE: process.env.SMTP_TYPE || "SSL",

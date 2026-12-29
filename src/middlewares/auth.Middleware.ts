@@ -30,6 +30,22 @@ export class JwtAuth {
 	 * @param {NextFunction} next - The next function in the middleware chain.
 	 * @return {void} This function does not return a value.
 	 */
+	static authorization(req: Request): string | null {
+		return (
+			// An explicit token (header or ?token, e.g. EventSource) names the account;
+			// the shared cookie belongs to whichever mailbox signed in last.
+			(req.headers.authorization as string) ||
+			(req.query?.token as string) ||
+			(req.query?.access_token as string) ||
+			req.cookies?.access_token ||
+			null
+		);
+	}
+
+	static bearerToken(req: Request): string {
+		return (JwtAuth.authorization(req) ?? "").replace(/^(JWT|Bearer)\s+/i, "").trim();
+	}
+
 	static validateUser(req: Request, res: Response, next: NextFunction) {
 		try {
 			const routeHandler = RouteResolver.mappedRoutes.find((layer: any) => {
@@ -51,14 +67,7 @@ export class JwtAuth {
 				return next();
 			}
 
-			const authHeader =
-				// An explicit token (header or ?token, e.g. EventSource) names the account;
-				// the shared cookie belongs to whichever mailbox signed in last.
-				(req.headers.authorization as string) ||
-				(req.query?.token as string) ||
-				(req.query?.access_token as string) ||
-				req.cookies?.access_token ||
-				null;
+			const authHeader = JwtAuth.authorization(req);
 
 			if (!authHeader) {
 				res
@@ -122,14 +131,7 @@ export class JwtAuth {
 
 	static Me(req: Request, res: Response, next: NextFunction) {
 		try {
-			const authHeader =
-				// An explicit token (header or ?token, e.g. EventSource) names the account;
-				// the shared cookie belongs to whichever mailbox signed in last.
-				(req.headers.authorization as string) ||
-				(req.query?.token as string) ||
-				(req.query?.access_token as string) ||
-				req.cookies?.access_token ||
-				null;
+			const authHeader = JwtAuth.authorization(req);
 
 			if (!authHeader) {
 				res
