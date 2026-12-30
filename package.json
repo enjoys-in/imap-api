@@ -60,6 +60,7 @@
 		"i": "^0.3.7",
 		"imapflow": "^1.2.10",
 		"jsonwebtoken": "^9.0.3",
+		"mailauth": "^4.13.3",
 		"mailparser": "^3.9.3",
 		"mime-types": "^2.1.35",
 		"moment": "^2.30.1",

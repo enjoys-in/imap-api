@@ -80,6 +80,8 @@ export function enrichMailboxList(
 
 /** IMAP keyword the web app sets on pinned messages. */
 const PINNED_KEYWORD = "$Pinned";
+/** Keyword AirSend's IMAP server sets on mail that passed DMARC at intake (lowercase, compared so). */
+const DMARC_PASS_KEYWORD = "$dmarcpass";
 
 /**
  * Enriches raw message metadata from IMAP server into standard frontend schema.
@@ -143,6 +145,10 @@ export function enrichEmailList(
 			isRead,
 			isFlagged,
 			isPinned: flagsArr.includes(PINNED_KEYWORD),
+			// AirSend's intake verdict (its IMAP server's read-only keyword): DMARC passed on arrival.
+			isVerifiedSender: flagsArr.some(
+				(flag: string) => String(flag).toLowerCase() === DMARC_PASS_KEYWORD,
+			),
 			isAnswered: flagsArr.includes("\\Answered"),
 			isForwarded:
 				flagsArr.includes("$Forwarded") || flagsArr.includes("Forwarded"),

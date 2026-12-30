@@ -14,6 +14,7 @@ import {
 	type SearchObject,
 } from "imapflow";
 import { type ParsedMail, simpleParser } from "mailparser";
+import { dmarcPassByDkim } from "@/handlers/helpers/dmarc.helper";
 import { EventEmitter } from "node:events";
 import type { Readable } from "node:stream";
 import {
@@ -21,6 +22,14 @@ import {
 	CapabilityNotSupportedError,
 	ImapCapability,
 } from "./CapabilityManager";
+
+async function streamToBuffer(stream: Readable): Promise<Buffer> {
+	const chunks: Buffer[] = [];
+	for await (const chunk of stream) {
+		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+	}
+	return Buffer.concat(chunks);
+}
 
 const MESSAGE_QUERY: FetchQueryObject = {
 	envelope: true,
@@ -730,9 +739,16 @@ export class ImapService {
 			const source = await this.client.download(String(uid), undefined, {
 				uid: true,
 			});
+			const raw = await streamToBuffer(source.content);
+			const [parsed, dmarcVerified] = await Promise.all([
+				simpleParser(raw),
+				dmarcPassByDkim(raw),
+			]);
 			return {
 				summary: toEmailSummary(message),
-				parsed: await simpleParser(source.content),
+				parsed,
+				/** This server's own DKIM check found the mail DMARC-aligned (dmarc.helper.ts). */
+				dmarcVerified,
 			};
 		} finally {
 			lock.release();

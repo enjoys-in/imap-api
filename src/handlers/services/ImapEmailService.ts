@@ -433,16 +433,19 @@ export class ImapEmailService {
 				email,
 				connectionId,
 			);
-			const { summary, parsed } = await imapService.fetchMessage(
+			const { summary, parsed, dmarcVerified } = await imapService.fetchMessage(
 				mailbox.path,
 				Number(uid),
 			);
-			const resultData = normalizeEmailBody(
-				parsed,
-				summary.attachments.map((attachment) =>
-					toClientAttachment(attachment, mailbox.path, uid),
+			const resultData = {
+				...normalizeEmailBody(
+					parsed,
+					summary.attachments.map((attachment) =>
+						toClientAttachment(attachment, mailbox.path, uid),
+					),
 				),
-			);
+				dmarcVerified,
+			};
 			await imapCache.setEmailBody(email, mailbox.path, uid, resultData, 600);
 
 			return sendSuccess(res, resultData);
