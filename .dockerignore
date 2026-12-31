@@ -15,7 +15,6 @@ data
 *.logs
 *.sst
 *.wal
-bun.lockb
 Dockerfile
 .dockerignore
 test.js
