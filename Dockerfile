@@ -19,11 +19,19 @@ COPY tsconfig.json nest-cli.json ./
 COPY src ./src
 RUN npm run build
 
+# The running app gets only package.json's dependencies: the build tools and @types/* packages (devDependencies)
+# stay in the build stage.
+FROM base AS prod-deps
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY package.json bun.lock ./
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production
+
 FROM base AS runtime
 RUN apk add --no-cache tini
 ENV NODE_ENV=production \
     APP_PORT=9503
-COPY --from=deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/build ./build
 COPY --chown=node:node package.json tsconfig.json ./
 RUN mkdir -p data src/logs && chown -R node:node data src/logs
