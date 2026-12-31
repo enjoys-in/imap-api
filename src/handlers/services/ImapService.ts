@@ -23,6 +23,21 @@ import {
 	CapabilityNotSupportedError,
 	ImapCapability,
 } from "./CapabilityManager";
+import {
+	type NotifyEvent,
+	type UntaggedResponse,
+	isStatusForOtherMailbox,
+	notifySetAttributes,
+	parseNotifyList,
+	parseNotifyStatus,
+} from "./imapNotify";
+
+// ImapFlow's own path helpers (modified UTF-7, INBOX case, namespace prefix),
+// so NOTIFY paths match the paths its LIST and STATUS report. Not typed.
+const imapflowTools = require("imapflow/lib/tools.js") as {
+	decodePath(connection: ImapFlow, path: string): string;
+	normalizePath(connection: ImapFlow, path: string): string;
+};
 
 async function streamToBuffer(stream: Readable): Promise<Buffer> {
 	const chunks: Buffer[] = [];
@@ -48,6 +63,35 @@ const UID_BATCH = 500;
 
 /** Server events re-emitted by ImapService so listeners survive reconnects. */
 const FORWARDED_EVENTS = ["exists", "expunge", "flags", "close", "error"] as const;
+
+/** ImapService event carrying a NotifyEvent. */
+const NOTIFY_EVENT = "notify";
+
+type UntaggedHandler = (untagged: UntaggedResponse) => Promise<void> | void;
+
+/**
+ * The parts of ImapFlow's connection NOTIFY needs that it does not type:
+ * exec() for a raw command, and the handler maps for untagged responses that
+ * arrive outside any command of ours.
+ */
+interface FlowInternals {
+	exec(
+		command: string,
+		attributes: unknown[],
+		options?: { untagged?: Record<string, UntaggedHandler> },
+	): Promise<{ next?: () => void } | undefined>;
+	preCheck?: false | (() => Promise<void>);
+	untaggedHandlers: Record<string, UntaggedHandler | null | undefined>;
+	sectionHandlers: Record<
+		string,
+		((section: unknown[]) => unknown) | undefined
+	>;
+	getUntaggedHandler(
+		command: string,
+		attributes: unknown[],
+	): UntaggedHandler | undefined;
+	currentRequest?: { command?: string; attributes?: unknown[] } | false;
+}
 
 export interface FolderStatus {
 	box: ListResponse;
@@ -213,6 +257,13 @@ export class ImapService {
 	 * old one would silently stop receiving events.
 	 */
 	private readonly events = new EventEmitter();
+	/**
+	 * The client NOTIFY SET last succeeded on. A reconnect makes a new client,
+	 * so NOTIFY counts as active only while this is still the current one.
+	 */
+	private notifyClient: ImapFlow | null = null;
+	/** Clients whose untagged handlers are already routed to NOTIFY. */
+	private readonly notifyHooked = new WeakSet<ImapFlow>();
 
 	constructor(config: ImapConfig) {
 		this.config = config;
@@ -372,6 +423,134 @@ export class ImapService {
 		// After connect() completes, the client is already authenticated.
 		// Capture the post-login snapshot as well.
 		this._capabilities.probePostLogin();
+
+		// Every connection starts without NOTIFY, so a reconnect sets it again.
+		await this.armNotify(this.client);
+	}
+
+	// ----------- NOTIFY (RFC 5465) -----------
+
+	/**
+	 * Ask the server to report changes in every personal mailbox on this
+	 * connection: STATUS for the others, EXISTS/EXPUNGE/FETCH for the selected
+	 * one, LIST for created, deleted and renamed mailboxes. Servers without
+	 * NOTIFY, or that refuse it, keep the folder watcher's polling unchanged.
+	 */
+	private async armNotify(client: ImapFlow): Promise<void> {
+		const attributes = notifySetAttributes(
+			this._capabilities.supports(ImapCapability.NOTIFY),
+		);
+		if (!attributes || this.client !== client) {
+			return;
+		}
+		const flow = client as unknown as FlowInternals;
+		this.hookNotify(client, flow);
+		try {
+			// A raw exec() does not leave IDLE by itself; it would wait for it.
+			if (typeof flow.preCheck === "function") {
+				await flow.preCheck();
+			}
+			const response = await flow.exec("NOTIFY", attributes);
+			response?.next?.();
+		} catch (error) {
+			// One attempt per connection, so this logs once per connection.
+			const { responseText, message } = (error ?? {}) as {
+				responseText?: string;
+				message?: string;
+			};
+			Logging.dev(
+				`[ImapService] NOTIFY SET refused for ${this.config.imap_username}: ${responseText || message || error}; folders are polled instead`,
+			);
+			return;
+		}
+		if (this.client === client) {
+			this.notifyClient = client;
+			this.emitNotify({ kind: "ready" });
+		}
+	}
+
+	/**
+	 * Route the untagged responses NOTIFY sends at any time. ImapFlow only
+	 * handles STATUS and LIST while its own command asked for them; outside a
+	 * command they fall through to these connection-wide handlers.
+	 */
+	private hookNotify(client: ImapFlow, flow: FlowInternals) {
+		if (this.notifyHooked.has(client)) {
+			return;
+		}
+		this.notifyHooked.add(client);
+
+		const decode = (raw: string) =>
+			imapflowTools.normalizePath(
+				client,
+				imapflowTools.decodePath(client, raw),
+			);
+		const onStatus: UntaggedHandler = (untagged) => {
+			if (this.client !== client) {
+				return;
+			}
+			const found = parseNotifyStatus(untagged, decode);
+			if (found) {
+				this.emitNotify({ kind: "status", ...found });
+			}
+		};
+		const onList: UntaggedHandler = (untagged) => {
+			if (this.client !== client) {
+				return;
+			}
+			const found = parseNotifyList(untagged, decode);
+			if (found) {
+				this.emitNotify({ kind: "list", ...found });
+			}
+		};
+		flow.untaggedHandlers.STATUS = onStatus;
+		flow.untaggedHandlers.LIST = onList;
+		// * OK [NOTIFICATIONOVERFLOW]: the server turned NOTIFY off and dropped
+		// what it had queued. Report it so a sweep catches up, and set it again.
+		flow.sectionHandlers.NOTIFICATIONOVERFLOW = () => {
+			if (this.client !== client || this.notifyClient !== client) {
+				return;
+			}
+			this.notifyClient = null;
+			this.emitNotify({ kind: "overflow" });
+			void this.armNotify(client);
+		};
+
+		// A push can land while our own STATUS command for another folder runs;
+		// ImapFlow would read it as that command's answer.
+		const resolve = flow.getUntaggedHandler.bind(flow);
+		flow.getUntaggedHandler = (command, attributes) => {
+			const request = flow.currentRequest;
+			if (
+				command.toUpperCase() === "STATUS" &&
+				request &&
+				request.command?.toUpperCase() === "STATUS" &&
+				isStatusForOtherMailbox(request.attributes, { attributes })
+			) {
+				return onStatus;
+			}
+			return resolve(command, attributes);
+		};
+	}
+
+	private emitNotify(event: NotifyEvent) {
+		this.events.emit(NOTIFY_EVENT, event);
+	}
+
+	/** True while NOTIFY SET is in force on the current connection. */
+	isNotifying(): boolean {
+		return this.notifyClient === this.client && this.isConnected();
+	}
+
+	/** Listen for NOTIFY pushes; listeners survive reconnects. */
+	onNotify(handler: (event: NotifyEvent) => void) {
+		this.events.on(NOTIFY_EVENT, handler);
+		return this;
+	}
+
+	offNotify(handler: (event: NotifyEvent) => void) {
+		this.events.off(NOTIFY_EVENT, handler);
+		return this;
 	}
 
 	async logout() {
@@ -1677,6 +1856,7 @@ export class ImapService {
 		for (const name of FORWARDED_EVENTS) {
 			this.events.removeAllListeners(name);
 		}
+		this.events.removeAllListeners(NOTIFY_EVENT);
 		this.events.on("error", () => {});
 		return this;
 	}

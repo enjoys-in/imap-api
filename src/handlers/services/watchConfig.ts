@@ -5,6 +5,11 @@ export interface WatchConfig {
 	pingWindowMs: number;
 	heartbeatMs: number;
 	maxMissedWindows: number;
+	/**
+	 * With NOTIFY (RFC 5465) the server pushes every folder's changes, so the
+	 * full sweep only runs this many times less often, as a safety net.
+	 */
+	notifySweepFactor: number;
 }
 
 const DEFAULT_SWEEP_MS = 10_000;
@@ -16,6 +21,7 @@ const HEARTBEATS_PER_WINDOW = 3;
 const MIN_HEARTBEAT_MS = 250;
 const DEFAULT_MAX_MISSED = 3;
 const MIN_INTERVAL_MS = 1_000;
+const DEFAULT_NOTIFY_SWEEP_FACTOR = 6;
 
 function readNumber(name: string): number | null {
 	const raw = process.env[name];
@@ -46,6 +52,7 @@ export function watchConfig(): WatchConfig {
 		DEFAULT_PING_WINDOW_MS,
 	);
 	const missed = readNumber("FOLDER_WATCH_MAX_MISSED");
+	const notifyFactor = readNumber("FOLDER_WATCH_NOTIFY_SWEEP_FACTOR");
 	const pingWindowMs = window === 0 ? DEFAULT_PING_WINDOW_MS : window;
 
 	return {
@@ -62,5 +69,9 @@ export function watchConfig(): WatchConfig {
 		),
 		maxMissedWindows:
 			missed === null ? DEFAULT_MAX_MISSED : Math.max(1, Math.floor(missed)),
+		notifySweepFactor:
+			notifyFactor === null
+				? DEFAULT_NOTIFY_SWEEP_FACTOR
+				: Math.max(1, Math.floor(notifyFactor)),
 	};
 }

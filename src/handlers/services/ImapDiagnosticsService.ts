@@ -41,6 +41,8 @@ export class ImapDiagnosticsService {
 			return sendSuccess(res, {
 				connected,
 				idling: connected && imapService.isPushing(),
+				// NOTIFY (RFC 5465) on: every folder's changes are pushed.
+				notifying: connected && imapService.isNotifying(),
 				...folderWatcher.cadence(connectionId),
 				currentMailbox: connected && mailbox ? mailbox.path : null,
 				stats: imapService.getConnectionStats(),

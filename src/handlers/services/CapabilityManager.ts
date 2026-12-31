@@ -7,6 +7,8 @@ import type { ImapFlow } from "imapflow";
 export enum ImapCapability {
 	// RFC 2177 – IDLE push notifications
 	IDLE = "IDLE",
+	// RFC 5465 – NOTIFY: changes in every mailbox over one connection
+	NOTIFY = "NOTIFY",
 	// RFC 5256 – server-side SORT
 	SORT = "SORT",
 	// RFC 5256 – server-side THREAD (ORDEREDSUBJECT / REFERENCES)
@@ -92,6 +94,7 @@ export interface CapabilitySnapshot {
  */
 export interface ResolvedFeatures {
 	idle: boolean;
+	notify: boolean;
 	sortServer: boolean;
 	threadOrderedSubject: boolean;
 	threadReferences: boolean;
@@ -339,6 +342,7 @@ export class CapabilityManager {
 
 		return {
 			idle: has(ImapCapability.IDLE),
+			notify: has(ImapCapability.NOTIFY),
 			sortServer: has(ImapCapability.SORT),
 			threadOrderedSubject: has(ImapCapability.THREAD_ORDEREDSUBJECT),
 			threadReferences: has(ImapCapability.THREAD_REFERENCES),
