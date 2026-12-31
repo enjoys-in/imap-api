@@ -15,6 +15,7 @@ import {
 } from "imapflow";
 import { type ParsedMail, simpleParser } from "mailparser";
 import { dmarcPassByDkim } from "@/handlers/helpers/dmarc.helper";
+import { markSharedNamespace } from "@/handlers/helpers/folder.helper";
 import { EventEmitter } from "node:events";
 import type { Readable } from "node:stream";
 import {
@@ -399,8 +400,32 @@ export class ImapService {
 	): void {
 		this._capabilities.require(cap, operationName);
 	}
+	/**
+	 * Prefixes of the other-users and shared namespaces the server's NAMESPACE
+	 * answer named (AirSend: "Shared/"), which imapflow keeps after login.
+	 */
+	private foreignNamespacePrefixes(): string[] {
+		type Ns = { prefix?: string } | undefined;
+		const namespaces = (
+			this.client as unknown as {
+				namespaces?: { other?: Ns[] | false; shared?: Ns[] | false };
+			}
+		).namespaces;
+		return [...(namespaces?.other || []), ...(namespaces?.shared || [])]
+			.map((ns) => ns?.prefix ?? "")
+			.filter(Boolean);
+	}
+
+	/** LIST, with folders of the shared namespaces marked so they get no role. */
+	private async listBoxes(): Promise<ListResponse[]> {
+		return markSharedNamespace(
+			await this.client.list(),
+			this.foreignNamespacePrefixes(),
+		);
+	}
+
 	async listMailboxes() {
-		return this.client.list();
+		return this.listBoxes();
 	}
 	isSelectable(mailbox: ListResponse): boolean {
 		const flags = Array.from(mailbox.flags ?? [], (f) =>
@@ -673,7 +698,7 @@ export class ImapService {
 	}
 	async folderStatuses(): Promise<FolderStatus[]> {
 		const withModseq = this.client.capabilities.has("CONDSTORE");
-		const boxes = await this.client.list();
+		const boxes = await this.listBoxes();
 		const result: FolderStatus[] = [];
 		for (const box of boxes) {
 			result.push({
@@ -930,7 +955,9 @@ export class ImapService {
 	 * List mailboxes as a tree structure (parent → children hierarchy).
 	 */
 	async listMailboxTree(): Promise<ListTreeResponse> {
-		return this.client.listTree();
+		const tree = await this.client.listTree();
+		markSharedNamespace(tree.folders ?? [], this.foreignNamespacePrefixes());
+		return tree;
 	}
 
 	/**
@@ -938,7 +965,7 @@ export class ImapService {
 	 * Falls back to full list if LIST-EXTENDED is unavailable.
 	 */
 	async listSubscribedMailboxes(): Promise<ListResponse[]> {
-		const allBoxes = await this.client.list();
+		const allBoxes = await this.listBoxes();
 		return allBoxes.filter((box) => box.subscribed);
 	}
 
@@ -1270,7 +1297,7 @@ export class ImapService {
 	}
 
 	private async requireFolder(path: string) {
-		const boxes = await this.client.list();
+		const boxes = await this.listBoxes();
 		if (!boxes.some((box) => box.path === path)) {
 			throw new Error(`The folder "${path}" does not exist on the server`);
 		}
@@ -1411,7 +1438,7 @@ export class ImapService {
 
 	async listMailboxStatuses() {
 		const mailboxes = [];
-		for await (const box of await this.client.list()) {
+		for await (const box of await this.listBoxes()) {
 			mailboxes.push(box);
 		}
 		return mailboxes;

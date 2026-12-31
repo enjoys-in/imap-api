@@ -52,8 +52,60 @@ const ROLE_WORDS: [FolderSpecial, readonly string[]][] = [
 	["Archive", ["archive", "archives"]],
 ];
 
+/**
+ * Our own mark, kept in `specialUse` / `special_use`, for a folder in another
+ * user's or a shared namespace (RFC 2342), such as AirSend's
+ * "Shared/<address>/Sent". Such a folder keeps the owner's \Sent or \Trash
+ * flag, but it is never this account's Sent, Trash or Drafts: it maps to no
+ * role, by flag or by name. Not a server flag.
+ */
+export const SHARED_NAMESPACE_FLAG = "\\Shared";
+
+export function isSharedNamespaceFlag(specialUse?: string | null): boolean {
+	return specialUse === SHARED_NAMESPACE_FLAG;
+}
+
+/** Whether a path is in one of the namespaces (prefix "Shared/"; "Shared" is its root). */
+export function inNamespace(
+	path: string,
+	prefixes: readonly string[],
+): boolean {
+	return prefixes.some((prefix) => {
+		if (!prefix) return false;
+		if (path.startsWith(prefix)) return true;
+		const root = prefix.replace(/[^A-Za-z0-9]$/, "");
+		return root !== prefix && path === root;
+	});
+}
+
+type MarkableFolder = {
+	path?: string;
+	specialUse?: string;
+	folders?: MarkableFolder[];
+};
+
+/**
+ * Sets SHARED_NAMESPACE_FLAG on every folder (of a LIST or a tree) inside one
+ * of the other-users / shared namespace prefixes. Changes the folders in place.
+ */
+export function markSharedNamespace<T extends MarkableFolder>(
+	folders: T[],
+	prefixes: readonly string[],
+): T[] {
+	if (!prefixes.some(Boolean)) return folders;
+	for (const folder of folders) {
+		if (folder.path && inNamespace(folder.path, prefixes)) {
+			folder.specialUse = SHARED_NAMESPACE_FLAG;
+		}
+		if (folder.folders?.length) markSharedNamespace(folder.folders, prefixes);
+	}
+	return folders;
+}
+
 /** Role from a SPECIAL-USE flag, or null when the flag names no role. */
-export function specialFromFlag(specialUse?: string | null): FolderSpecial | null {
+export function specialFromFlag(
+	specialUse?: string | null,
+): FolderSpecial | null {
 	if (!specialUse) return null;
 	return SPECIAL_USE_FLAGS[specialUse.trim().toLowerCase()] ?? null;
 }
@@ -103,6 +155,7 @@ export function getFolderSpecial(
 	if (specialUse && specialUse.trim().toLowerCase() === "\\all") {
 		return "Custom";
 	}
+	if (isSharedNamespaceFlag(specialUse)) return "Custom";
 
 	const exact = specialFromExactName(name, delimiter);
 	if (exact) return exact;
@@ -154,15 +207,18 @@ function findRoleFolder<T extends ListedFolder>(
 	flag: string,
 	leafNames: string[],
 ): T | undefined {
-	const flagged = boxes.find((box) => box.specialUse === flag);
+	const own = boxes.filter((box) => !isSharedNamespaceFlag(box.specialUse));
+	const flagged = own.find((box) => box.specialUse === flag);
 	if (flagged) return flagged;
-	return boxes.find((box) =>
+	return own.find((box) =>
 		leafNames.includes(folderLeaf(box.path, box.delimiter).toLowerCase()),
 	);
 }
 
 /** The Sent folder (\\Sent, then Sent / Sent Items / Sent Messages / Sent Mail). */
-export function findSentFolder<T extends ListedFolder>(boxes: T[]): T | undefined {
+export function findSentFolder<T extends ListedFolder>(
+	boxes: T[],
+): T | undefined {
 	return findRoleFolder(boxes, "\\Sent", [
 		"sent",
 		"sent items",
@@ -172,7 +228,9 @@ export function findSentFolder<T extends ListedFolder>(boxes: T[]): T | undefine
 }
 
 /** The Trash folder (\\Trash, then Trash / Deleted Items / Deleted Messages / Bin). */
-export function findTrashFolder<T extends ListedFolder>(boxes: T[]): T | undefined {
+export function findTrashFolder<T extends ListedFolder>(
+	boxes: T[],
+): T | undefined {
 	return findRoleFolder(boxes, "\\Trash", [
 		"trash",
 		"deleted items",
@@ -182,6 +240,8 @@ export function findTrashFolder<T extends ListedFolder>(boxes: T[]): T | undefin
 }
 
 /** The Drafts folder (\\Drafts, then Drafts / Draft). */
-export function findDraftsFolder<T extends ListedFolder>(boxes: T[]): T | undefined {
+export function findDraftsFolder<T extends ListedFolder>(
+	boxes: T[],
+): T | undefined {
 	return findRoleFolder(boxes, "\\Drafts", ["drafts", "draft"]);
 }
