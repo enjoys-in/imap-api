@@ -7,6 +7,7 @@ import { imapAuthService } from "../services/ImapAuthService";
 import { imapDiagnosticsService } from "../services/ImapDiagnosticsService";
 import { imapDraftService } from "../services/ImapDraftService";
 import { imapEmailService } from "../services/ImapEmailService";
+import { imapFolderExtensionsService } from "../services/ImapFolderExtensionsService";
 import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
 import { imapStreamService } from "../services/ImapStreamService";
@@ -130,6 +131,28 @@ class ImapController {
 
 	async getQuota(req: Request, res: Response) {
 		return imapMailboxService.getQuota(req, res);
+	}
+
+	// ── Folder rights (ACL, RFC 4314) & annotations (METADATA, RFC 5464) ──
+
+	async folderRights(req: Request, res: Response) {
+		return imapFolderExtensionsService.folderRights(req, res);
+	}
+
+	async getFolderMetadata(req: Request, res: Response) {
+		return imapFolderExtensionsService.getMetadata(req, res, "folder");
+	}
+
+	async setFolderMetadata(req: Request, res: Response) {
+		return imapFolderExtensionsService.setMetadata(req, res, "folder");
+	}
+
+	async getServerMetadata(req: Request, res: Response) {
+		return imapFolderExtensionsService.getMetadata(req, res, "server");
+	}
+
+	async setServerMetadata(req: Request, res: Response) {
+		return imapFolderExtensionsService.setMetadata(req, res, "server");
 	}
 
 	// ── Email Query & Sync ──

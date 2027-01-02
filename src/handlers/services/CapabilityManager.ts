@@ -18,6 +18,25 @@ export enum ImapCapability {
 	QUOTA = "QUOTA",
 	// RFC 4314 – per-mailbox ACL
 	ACL = "ACL",
+	// RFC 5464 – METADATA on mailboxes and the server / on the server only
+	METADATA = "METADATA",
+	METADATA_SERVER = "METADATA-SERVER",
+	// RFC 8970 – FETCH PREVIEW
+	PREVIEW = "PREVIEW",
+	// RFC 5267 – ESORT (SORT ... RETURN)
+	ESORT = "ESORT",
+	// RFC 8438 – STATUS=SIZE
+	STATUS_SIZE = "STATUS=SIZE",
+	// RFC 9586 – UIDONLY (detected only: imapflow relies on sequence numbers)
+	UIDONLY = "UIDONLY",
+	// RFC 8474 – OBJECTID (EMAILID / THREADID / MAILBOXID)
+	OBJECTID = "OBJECTID",
+	// RFC 6855 – UTF8=ACCEPT (imapflow ENABLEs it itself)
+	UTF8_ACCEPT = "UTF8=ACCEPT",
+	// RFC 6154 §3 – CREATE ... (USE (...))
+	CREATE_SPECIAL_USE = "CREATE-SPECIAL-USE",
+	// RFC 9208 – QUOTASET (detected only: SETQUOTA is not offered)
+	QUOTASET = "QUOTASET",
 	// RFC 3501 §6.3.11 – NAMESPACE
 	NAMESPACE = "NAMESPACE",
 	// RFC 4551 – CONDSTORE (mod-sequences)
@@ -99,7 +118,22 @@ export interface ResolvedFeatures {
 	threadOrderedSubject: boolean;
 	threadReferences: boolean;
 	quota: boolean;
+	/** QUOTASET is advertised; the API never sends SETQUOTA. */
+	quotaSet: boolean;
 	acl: boolean;
+	/** Rights the server may grant beyond RFC 4314's base set (RIGHTS=…), or null. */
+	aclRights: string | null;
+	metadata: boolean;
+	/** Server annotations: METADATA or METADATA-SERVER. */
+	metadataServer: boolean;
+	preview: boolean;
+	esort: boolean;
+	statusSize: boolean;
+	/** UIDONLY is advertised; it is never ENABLEd (imapflow needs sequence numbers). */
+	uidOnly: boolean;
+	objectId: boolean;
+	utf8Accept: boolean;
+	createSpecialUse: boolean;
 	namespace: boolean;
 	condstore: boolean;
 	qresync: boolean;
@@ -235,6 +269,19 @@ export class CapabilityManager {
 	}
 
 	/**
+	 * The RIGHTS= value (RFC 4314 §2.1: extra rights letters, e.g. "texk"),
+	 * lower case, or null when the server does not advertise one.
+	 */
+	getAclRights(): string | null {
+		for (const cap of this.getMergedRawCaps()) {
+			if (cap.startsWith("RIGHTS=")) {
+				return cap.slice("RIGHTS=".length).toLowerCase();
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Return the fully resolved feature map (cached until the next probe).
 	 */
 	getFeatures(): ResolvedFeatures {
@@ -347,7 +394,19 @@ export class CapabilityManager {
 			threadOrderedSubject: has(ImapCapability.THREAD_ORDEREDSUBJECT),
 			threadReferences: has(ImapCapability.THREAD_REFERENCES),
 			quota: has(ImapCapability.QUOTA),
+			quotaSet: has(ImapCapability.QUOTASET),
 			acl: has(ImapCapability.ACL),
+			aclRights: this.getAclRights(),
+			metadata: has(ImapCapability.METADATA),
+			metadataServer:
+				has(ImapCapability.METADATA) || has(ImapCapability.METADATA_SERVER),
+			preview: has(ImapCapability.PREVIEW),
+			esort: has(ImapCapability.ESORT),
+			statusSize: has(ImapCapability.STATUS_SIZE),
+			uidOnly: has(ImapCapability.UIDONLY),
+			objectId: has(ImapCapability.OBJECTID),
+			utf8Accept: has(ImapCapability.UTF8_ACCEPT),
+			createSpecialUse: has(ImapCapability.CREATE_SPECIAL_USE),
 			namespace: has(ImapCapability.NAMESPACE),
 			condstore: has(ImapCapability.CONDSTORE),
 			qresync: has(ImapCapability.QRESYNC),

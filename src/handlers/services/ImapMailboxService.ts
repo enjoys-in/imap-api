@@ -13,17 +13,21 @@ import {
 import {
 	sendAccepted,
 	sendError,
+	sendExtensionError,
 	sendSuccess,
 } from "../helpers/response.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { ImapJobProcessor } from "../jobs/ImapJobProcessor";
 import { ImapJobType } from "../jobs/types";
 import { imapEventHub } from "./ImapEventHub";
+import { liveSession, withSharedRights } from "./ImapFolderExtensionsService";
 import { folderResultKey } from "./ImapService";
 import { ImapStreamEvent } from "./ImapStreamService";
 import { mailboxStorageService } from "./MailboxStorageService";
 import { messageSyncService } from "./MessageSyncService";
 import { quotaService } from "./QuotaService";
+import { readSpecialUse } from "./imapExtensions/createSpecialUse";
+import { ImapExtensionError } from "./imapExtensions/errors";
 
 export class ImapMailboxService {
 	/**
@@ -54,9 +58,10 @@ export class ImapMailboxService {
 					Number(userMid),
 				);
 				if (stored.length > 0) {
-					enrichedMailboxes = mailboxStorageService.formatMailboxesForClient(
-						stored,
-						accountId,
+					// Shared folders get their rights only from an already open session.
+					enrichedMailboxes = await withSharedRights(
+						liveSession(Number(userMid)),
+						mailboxStorageService.formatMailboxesForClient(stored, accountId),
 					);
 					await imapCache.setMailboxes(userEmail, enrichedMailboxes, 60);
 				}
@@ -70,18 +75,16 @@ export class ImapMailboxService {
 				);
 				const rawMailboxes = (await imapService.syncFolders()) || [];
 
-				if (userMid) {
-					const saved = await mailboxStorageService.saveMailboxes(
-						Number(userMid),
-						rawMailboxes,
-					);
-					enrichedMailboxes = mailboxStorageService.formatMailboxesForClient(
-						saved,
-						accountId,
-					);
-				} else {
-					enrichedMailboxes = enrichMailboxList(rawMailboxes, accountId);
-				}
+				const listed = userMid
+					? mailboxStorageService.formatMailboxesForClient(
+							await mailboxStorageService.saveMailboxes(
+								Number(userMid),
+								rawMailboxes,
+							),
+							accountId,
+						)
+					: enrichMailboxList(rawMailboxes, accountId);
+				enrichedMailboxes = await withSharedRights(imapService, listed);
 
 				await imapCache.setMailboxes(userEmail, enrichedMailboxes, 60);
 			}
@@ -102,6 +105,7 @@ export class ImapMailboxService {
 				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			const imapService = await getAuthenticatedImapService(userEmail, userMid);
 			const tree = await imapService.listMailboxTree();
+			await withSharedRights(imapService, tree.folders ?? []);
 			const cleanObject = cleanBigIntJson(tree);
 
 			return sendSuccess(res, cleanObject);
@@ -313,6 +317,7 @@ export class ImapMailboxService {
 				targetMailbox: string | undefined;
 				parent?: string;
 				name?: string;
+				specialUse?: string;
 			};
 			const childPath = async (parent: string, name: string) => {
 				const rows = await mailboxStorageService.getMailboxes(Number(userMid));
@@ -335,6 +340,7 @@ export class ImapMailboxService {
 						body.parent && body.name
 							? await childPath(body.parent, body.name)
 							: body.mailbox,
+						readSpecialUse(body.specialUse),
 					);
 					await refreshFolders();
 					break;
@@ -374,7 +380,10 @@ export class ImapMailboxService {
 
 			return sendSuccess(res, result);
 		} catch (error) {
-			return sendError(res, error);
+			// Only errors of the new extensions carry their own status here.
+			return error instanceof ImapExtensionError
+				? sendExtensionError(res, error)
+				: sendError(res, error);
 		}
 	}
 

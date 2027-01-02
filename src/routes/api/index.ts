@@ -81,6 +81,12 @@ router.put("/settings/:section", ImapController.updateSettings);
 router.get("/mailboxes", ImapController.loadMailboxes);
 router.get("/folders", ImapController.loadMailboxes);
 router.post("/folders/:id/empty", ImapController.emptyFolder);
+// Rights (read-only ACL) and annotations; gated on ACL / METADATA.
+router.get("/folders/:id/rights", ImapController.folderRights);
+router.get("/folders/:id/metadata", ImapController.getFolderMetadata);
+router.put("/folders/:id/metadata", ImapController.setFolderMetadata);
+router.get("/metadata", ImapController.getServerMetadata);
+router.put("/metadata", ImapController.setServerMetadata);
 router.get("/emails", ImapController.loadEmails);
 router.get("/emails/:uid/body", ImapController.loadEmailBody);
 router.get("/emails/:uid/attachments/:part", ImapController.downloadAttachment);

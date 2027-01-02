@@ -1,3 +1,7 @@
+import {
+	CREATABLE_SPECIAL_USES,
+	readSpecialUse,
+} from "@/handlers/services/imapExtensions/createSpecialUse";
 import { body, oneOf, query } from "express-validator";
 
 // Allowed types
@@ -73,6 +77,13 @@ export const validateMailboxOperation = [
 		.isLength({ min: 1, max: 255 })
 		.custom((value: string) => !FORBIDDEN_MAILBOX_CHARS.test(value))
 		.withMessage("name must not contain *, % or control characters"),
+	// RFC 6154 role for a new folder, e.g. "\Archive" or "archive".
+	body("specialUse")
+		.optional({ values: "null" })
+		.custom((value: unknown) => readSpecialUse(value) !== null)
+		.withMessage(
+			`specialUse must be one of ${CREATABLE_SPECIAL_USES.join(", ")}`,
+		),
 
 	// Conditionally validate `targetMailbox` if `type` is rename
 	oneOf([

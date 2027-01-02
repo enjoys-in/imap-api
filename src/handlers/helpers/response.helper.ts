@@ -1,4 +1,6 @@
 import type { Response } from "express";
+import { CapabilityNotSupportedError } from "../services/CapabilityManager";
+import { ImapExtensionError } from "../services/imapExtensions/errors";
 
 /**
  * Sends a standardized success JSON response.
@@ -61,4 +63,19 @@ export function sendAccepted(
 			success: true,
 		})
 		.end();
+}
+
+/**
+ * sendError with the HTTP status an IMAP extension error calls for: the
+ * status of an ImapExtensionError, 501 when the server lacks the capability,
+ * otherwise sendError's default.
+ */
+export function sendExtensionError(res: Response, error: unknown): void {
+	const status =
+		error instanceof ImapExtensionError
+			? error.status
+			: error instanceof CapabilityNotSupportedError
+				? 501
+				: undefined;
+	sendError(res, error, undefined, status);
 }

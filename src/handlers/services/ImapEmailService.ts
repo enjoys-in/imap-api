@@ -18,6 +18,7 @@ import {
 } from "../helpers/mailbox.helper";
 import { type ResolvedMailbox, readText } from "../helpers/mailbox.resolver";
 import { normalizeEmailBody } from "../helpers/mime.helper";
+import { attachPreviews } from "../helpers/preview.helper";
 import {
 	sendAccepted,
 	sendError,
@@ -223,14 +224,13 @@ export async function searchFolders(
 					mailbox.path,
 					newest,
 				);
-				emails.push(
-					...enrichEmailList(
-						cleanBigIntJson(messages),
-						mailbox.path,
-						`acc-${connectionId}`,
-						mailbox.id ?? undefined,
-					).map((email) => ({ ...email, folder: path })),
-				);
+				const listed = enrichEmailList(
+					cleanBigIntJson(messages),
+					mailbox.path,
+					`acc-${connectionId}`,
+					mailbox.id ?? undefined,
+				).map((email) => ({ ...email, folder: path }));
+				emails.push(...(await attachPreviews(imap, mailbox.path, listed)));
 			}
 			folders.push(path);
 		} catch (error) {
@@ -457,7 +457,11 @@ export class ImapEmailService {
 
 			return sendSuccess(res, {
 				...cleanObject,
-				emails: enrichedEmails,
+				// A page asked for from storage stays free of IMAP round trips.
+				emails:
+					query.source === "stored"
+						? enrichedEmails
+						: await attachPreviews(imapService, mailbox.path, enrichedEmails),
 			});
 		} catch (error) {
 			return sendError(res, error);
@@ -821,11 +825,15 @@ export class ImapEmailService {
 				}
 			}
 
-			const enrichedEmails = enrichEmailList(
-				cleanBigIntJson(rawMessages),
+			const enrichedEmails = await attachPreviews(
+				imapService,
 				mailbox.path,
-				`acc-${connectionId}`,
-				mailbox.id ?? undefined,
+				enrichEmailList(
+					cleanBigIntJson(rawMessages),
+					mailbox.path,
+					`acc-${connectionId}`,
+					mailbox.id ?? undefined,
+				),
 			);
 
 			return sendSuccess(res, {

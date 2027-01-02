@@ -24,6 +24,29 @@ import {
 	ImapCapability,
 } from "./CapabilityManager";
 import {
+	type AclEntry,
+	type FolderRights,
+	getAcl,
+	myRights,
+	rightsOf,
+} from "./imapExtensions/acl";
+import {
+	type CreatableSpecialUse,
+	createFolder,
+} from "./imapExtensions/createSpecialUse";
+import { ESORT_RETURN, parseEsort } from "./imapExtensions/esort";
+import {
+	type MetadataReadOptions,
+	getMetadata,
+	setMetadata,
+} from "./imapExtensions/metadata";
+import { fetchPreviews } from "./imapExtensions/preview";
+import {
+	type SizedStatus,
+	type StatusItem,
+	statusWithSize,
+} from "./imapExtensions/status";
+import {
 	type NotifyEvent,
 	type UntaggedResponse,
 	isStatusForOtherMailbox,
@@ -117,6 +140,8 @@ export interface FolderStatus {
 		uidNext: number;
 		uidValidity: number;
 		highestModseq: string | null;
+		/** Folder size in bytes; only from servers with STATUS=SIZE. */
+		size?: number;
 	} | null;
 }
 
@@ -881,18 +906,40 @@ export class ImapService {
 			lock.release();
 		}
 	}
+	/**
+	 * STATUS through imapflow or, with STATUS=SIZE, one raw STATUS that also
+	 * returns the folder size. The selected folder keeps imapflow's STATUS
+	 * (it also updates the open mailbox) plus a SIZE-only STATUS.
+	 */
+	private async statusOf(
+		path: string,
+		items: StatusItem[],
+	): Promise<SizedStatus | false> {
+		const query: Partial<Record<StatusItem, boolean>> = {};
+		for (const item of items) query[item] = true;
+		if (!this._capabilities.supports(ImapCapability.STATUS_SIZE)) {
+			return this.client.status(path, query);
+		}
+		const selected = this.client.mailbox;
+		if (selected && typeof selected === "object" && selected.path === path) {
+			const found = await this.client.status(path, query);
+			const { size } = await statusWithSize(this.client, path, []);
+			return found && { ...found, size };
+		}
+		return statusWithSize(this.client, path, items);
+	}
 	private async readStatus(
 		path: string,
 		withModseq: boolean,
 	): Promise<FolderStatus["status"]> {
 		try {
-			const found = await this.client.status(path, {
-				messages: true,
-				unseen: true,
-				uidNext: true,
-				uidValidity: true,
-				...(withModseq ? { highestModseq: true } : {}),
-			});
+			const found = await this.statusOf(path, [
+				"messages",
+				"unseen",
+				"uidNext",
+				"uidValidity",
+				...(withModseq ? (["highestModseq"] as const) : []),
+			]);
 			if (!found) {
 				return null;
 			}
@@ -902,6 +949,7 @@ export class ImapService {
 				uidNext: found.uidNext ?? 0,
 				uidValidity: Number(found.uidValidity ?? 0),
 				highestModseq: found.highestModseq ? String(found.highestModseq) : null,
+				...(found.size !== undefined ? { size: found.size } : {}),
 			};
 		} catch {
 			return null;
@@ -1496,11 +1544,17 @@ export class ImapService {
 					...(reverse ? [{ type: "ATOM", value: "REVERSE" }] : []),
 					{ type: "ATOM", value: key },
 				];
-				const run = async (charset: string) => {
+				// ESORT (RFC 5267): the UIDs come back as one compact ESEARCH set.
+				const run = async (charset: string, extended: boolean) => {
 					const sorted: number[] = [];
 					const response = await (client as unknown as FlowInternals).exec(
 						"UID SORT",
-						[program, { type: "ATOM", value: charset }, ...criteria],
+						[
+							...(extended ? ESORT_RETURN : []),
+							program,
+							{ type: "ATOM", value: charset },
+							...criteria,
+						],
 						{
 							untagged: {
 								SORT: async (untagged: UntaggedResponse) => {
@@ -1512,20 +1566,34 @@ export class ImapService {
 										}
 									}
 								},
+								ESEARCH: async (untagged: UntaggedResponse) => {
+									sorted.push(...parseEsort(untagged).uids);
+								},
 							},
 						},
 					);
 					response?.next?.();
 					return sorted;
 				};
+				const attempt = async (extended: boolean) => {
+					try {
+						return await run("UTF-8", extended);
+					} catch (error) {
+						// Every RFC 5256 server must accept US-ASCII; UTF-8 is optional.
+						const ascii =
+							// biome-ignore lint/suspicious/noControlCharactersInRegex: the range is the whole US-ASCII set, so \x00 is its lower bound
+							JSON.stringify(criteria).match(/[^\x00-\x7f]/) === null;
+						if (!ascii) throw error;
+						return run("US-ASCII", extended);
+					}
+				};
+				const esort = this._capabilities.supports(ImapCapability.ESORT);
 				try {
-					return await run("UTF-8");
+					return await attempt(esort);
 				} catch (error) {
-					// Every RFC 5256 server must accept US-ASCII; UTF-8 is optional.
-					// biome-ignore lint/suspicious/noControlCharactersInRegex: the range is the whole US-ASCII set, so \x00 is its lower bound
-					const ascii = JSON.stringify(criteria).match(/[^\x00-\x7f]/) === null;
-					if (!ascii) throw error;
-					return run("US-ASCII");
+					// A server that advertises ESORT but refuses RETURN: plain SORT.
+					if (!esort) throw error;
+					return attempt(false);
 				}
 			});
 		} catch (error) {
@@ -1667,8 +1735,17 @@ export class ImapService {
 		}
 		return read;
 	}
-	async createMailbox(mailbox: string) {
-		return this.client.mailboxCreate(mailbox);
+	/** Create a folder, with a special use (RFC 6154) when one is given. */
+	async createMailbox(
+		mailbox: string,
+		specialUse: CreatableSpecialUse | null = null,
+	) {
+		return createFolder(
+			this.client,
+			mailbox,
+			specialUse,
+			this._capabilities.supports(ImapCapability.CREATE_SPECIAL_USE),
+		);
 	}
 
 	async deleteMailbox(mailbox: string) {
@@ -1696,13 +1773,91 @@ export class ImapService {
 	}
 
 	async getMailboxStatus(mailbox: string) {
-		return this.client.status(mailbox, {
-			messages: true,
-			recent: true,
-			unseen: true,
-			uidNext: true,
-			uidValidity: true,
-		});
+		return this.statusOf(mailbox, [
+			"messages",
+			"recent",
+			"unseen",
+			"uidNext",
+			"uidValidity",
+		]);
+	}
+
+	// ----------- ACL (RFC 4314), read-only -----------
+
+	/** The user's rights on a folder (MYRIGHTS); null without ACL. */
+	async folderRights(path: string): Promise<FolderRights | null> {
+		if (!this._capabilities.supports(ImapCapability.ACL)) return null;
+		return myRights(this.client, path);
+	}
+
+	/** MYRIGHTS for several folders; empty without ACL. */
+	async foldersRights(paths: string[]): Promise<Map<string, FolderRights>> {
+		if (!this._capabilities.supports(ImapCapability.ACL)) return new Map();
+		return rightsOf(this.client, paths);
+	}
+
+	/** Every identifier's rights on a folder (GETACL); needs the "a" right. */
+	async folderAcl(path: string): Promise<AclEntry[]> {
+		this.requireCapability(ImapCapability.ACL, "getAcl");
+		return getAcl(this.client, path);
+	}
+
+	// ----------- METADATA (RFC 5464) -----------
+
+	/** Folder annotations need METADATA; server ones ("") METADATA-SERVER too. */
+	private requireMetadata(path: string, operation: string) {
+		const features = this._capabilities.getFeatures();
+		if (path === "" ? !features.metadataServer : !features.metadata) {
+			throw new CapabilityNotSupportedError(
+				path === "" ? ImapCapability.METADATA_SERVER : ImapCapability.METADATA,
+				operation,
+			);
+		}
+	}
+
+	async getFolderMetadata(
+		path: string,
+		entries: string[],
+		options?: MetadataReadOptions,
+	) {
+		this.requireMetadata(path, "getMetadata");
+		return getMetadata(this.client, path, entries, options);
+	}
+
+	async setFolderMetadata(
+		path: string,
+		entries: Record<string, string | null>,
+	) {
+		this.requireMetadata(path, "setMetadata");
+		return setMetadata(this.client, path, entries);
+	}
+
+	// ----------- PREVIEW (RFC 8970) -----------
+
+	/** True when list responses can carry server previews. */
+	hasPreview(): boolean {
+		return this._capabilities.supports(ImapCapability.PREVIEW);
+	}
+
+	/**
+	 * Server previews of a page of messages, one UID FETCH for all of them.
+	 * Empty without PREVIEW or when the server refuses the fetch.
+	 */
+	async fetchPreviews(
+		path: string,
+		uids: number[],
+	): Promise<Map<number, string>> {
+		if (!this.hasPreview() || uids.length === 0) return new Map();
+		try {
+			return await this.inMailbox(path, (client) =>
+				fetchPreviews(client, uids),
+			);
+		} catch (error) {
+			Logging.dev(
+				`[fetchPreviews] ${path}: ${error instanceof Error ? error.message : error}`,
+			);
+			return new Map();
+		}
 	}
 
 	// ----------- Quota Management -----------
