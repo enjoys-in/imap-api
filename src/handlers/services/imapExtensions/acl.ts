@@ -1,4 +1,5 @@
 import type { ImapFlow } from "imapflow";
+import { refusalError } from "./errors";
 import { type RawUntagged, mailboxArg, runRaw, tokenText } from "./raw";
 
 /**
@@ -83,11 +84,15 @@ export async function myRights(
 	path: string,
 ): Promise<FolderRights | null> {
 	let rights: string | null = null;
-	await runRaw(client, "MYRIGHTS", [mailboxArg(client, path)], {
-		MYRIGHTS: (untagged) => {
-			rights = parseMyRights(untagged) ?? rights;
-		},
-	});
+	try {
+		await runRaw(client, "MYRIGHTS", [mailboxArg(client, path)], {
+			MYRIGHTS: (untagged) => {
+				rights = parseMyRights(untagged) ?? rights;
+			},
+		});
+	} catch (error) {
+		throw refusalError(error, "reading your rights");
+	}
 	return rights === null ? null : describeRights(rights);
 }
 
@@ -97,11 +102,15 @@ export async function getAcl(
 	path: string,
 ): Promise<AclEntry[]> {
 	const entries: AclEntry[] = [];
-	await runRaw(client, "GETACL", [mailboxArg(client, path)], {
-		ACL: (untagged) => {
-			entries.push(...parseAcl(untagged));
-		},
-	});
+	try {
+		await runRaw(client, "GETACL", [mailboxArg(client, path)], {
+			ACL: (untagged) => {
+				entries.push(...parseAcl(untagged));
+			},
+		});
+	} catch (error) {
+		throw refusalError(error, "reading who has access");
+	}
 	return entries;
 }
 

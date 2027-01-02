@@ -1,5 +1,5 @@
 import type { ImapFlow } from "imapflow";
-import { ImapExtensionError } from "./errors";
+import { ImapExtensionError, refusalError } from "./errors";
 import {
 	type RawAttribute,
 	type RawUntagged,
@@ -7,7 +7,6 @@ import {
 	mailboxArg,
 	responseCode,
 	runRaw,
-	serverText,
 	tokenText,
 } from "./raw";
 
@@ -126,13 +125,7 @@ export function metadataError(error: unknown): unknown {
 				);
 		}
 	}
-	if (kind === "NONEXISTENT") {
-		return new ImapExtensionError("The folder does not exist", 404);
-	}
-	return new ImapExtensionError(
-		`The server refused the annotation request: ${serverText(error)}`,
-		400,
-	);
+	return refusalError(error, "the annotation request");
 }
 
 export async function getMetadata(
