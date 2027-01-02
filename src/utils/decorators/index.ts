@@ -26,8 +26,9 @@ function handleAuthorization(
 	callback: () => void,
 ) {
 	try {
+		// A public route skips the token check but still runs its handler.
 		if (opts.isPublic) {
-			return next();
+			return callback();
 		}
 
 		const authHeader =
