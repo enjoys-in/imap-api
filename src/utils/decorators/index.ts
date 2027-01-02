@@ -217,7 +217,7 @@ export function isAuthorized(
 						...rest: unknown[]
 					) {
 						handleAuthorization(req, res, next, opts, () => {
-							originalMethod.call(this, [req, res, next, ...rest]);
+							originalMethod.call(this, req, res, next, ...rest);
 						});
 					};
 				}
@@ -234,7 +234,7 @@ export function isAuthorized(
 				...rest: unknown[]
 			) {
 				handleAuthorization(req, res, next, opts, () => {
-					originalMethod.call(this, [req, res, next, ...rest]);
+					originalMethod.call(this, req, res, next, ...rest);
 				});
 			};
 
