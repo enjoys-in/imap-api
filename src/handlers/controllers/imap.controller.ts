@@ -12,6 +12,7 @@ import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
 import { imapStreamService } from "../services/ImapStreamService";
 import { imapThreadService } from "../services/ImapThreadService";
+import { linkPreviewService } from "../services/LinkPreviewService";
 import { mcpTokenApiService } from "../services/McpTokenService";
 import { messageSourceService } from "../services/MessageSourceService";
 import { preferencesService } from "../services/PreferencesService";
@@ -137,6 +138,11 @@ class ImapController {
 
 	async folderRights(req: Request, res: Response) {
 		return imapFolderExtensionsService.folderRights(req, res);
+	}
+
+	/** The Open Graph card of a link written in compose. */
+	async linkPreview(req: Request, res: Response) {
+		return linkPreviewService.preview(req, res);
 	}
 
 	async getFolderMetadata(req: Request, res: Response) {

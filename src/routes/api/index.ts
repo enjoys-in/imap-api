@@ -83,6 +83,8 @@ router.get("/folders", ImapController.loadMailboxes);
 router.post("/folders/:id/empty", ImapController.emptyFolder);
 // Rights (read-only ACL) and annotations; gated on ACL / METADATA.
 router.get("/folders/:id/rights", ImapController.folderRights);
+// Open Graph card of a public web page, for the hover card on links in compose.
+router.get("/link-preview", ImapController.linkPreview);
 router.get("/folders/:id/metadata", ImapController.getFolderMetadata);
 router.put("/folders/:id/metadata", ImapController.setFolderMetadata);
 router.get("/metadata", ImapController.getServerMetadata);
