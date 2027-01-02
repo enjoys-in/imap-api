@@ -41,7 +41,8 @@ export class ImapSendService {
 	async sendEmail(req: Request, res: Response) {
 		try {
 			const userEmail = req.user?.email as string;
-			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const userMid =
+				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			const isUser = await imapBaseService.getUserEmail(userEmail);
 			if (!isUser) {
 				throw new Error("Login required");
@@ -58,7 +59,10 @@ export class ImapSendService {
 			if (target) {
 				try {
 					const mailbox = await resolveMailbox(connectionId, target.folder);
-					const imap = await getAuthenticatedImapService(userEmail, connectionId);
+					const imap = await getAuthenticatedImapService(
+						userEmail,
+						connectionId,
+					);
 					const [parent] = await imap.fetchThreadMessagesByUid(mailbox.path, [
 						target.uid,
 					]);
@@ -102,7 +106,9 @@ export class ImapSendService {
 						savedTo = sentBox.path;
 						await imapCache.invalidateMailboxes(userEmail);
 					} else {
-						Logging.dev(`No Sent folder found for ${userEmail}; copy not saved`);
+						Logging.dev(
+							`No Sent folder found for ${userEmail}; copy not saved`,
+						);
 					}
 				} catch (appendErr) {
 					Logging.dev(`Could not append sent message: ${appendErr}`);
@@ -113,7 +119,10 @@ export class ImapSendService {
 			let originalFlagged = false;
 			if (original && target) {
 				try {
-					const imap = await getAuthenticatedImapService(userEmail, connectionId);
+					const imap = await getAuthenticatedImapService(
+						userEmail,
+						connectionId,
+					);
 					await imap.setCustomFlags(
 						[original.uid],
 						[target.kind === "forward" ? "$Forwarded" : "\\Answered"],

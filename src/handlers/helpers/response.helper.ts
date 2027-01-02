@@ -5,7 +5,7 @@ import type { Response } from "express";
  */
 export function sendSuccess(
 	res: Response,
-	result: any,
+	result: unknown,
 	message = "OK",
 	statusCode = 200,
 ): void {
@@ -51,7 +51,7 @@ export function sendError(
 export function sendAccepted(
 	res: Response,
 	message: string,
-	result: any,
+	result: unknown,
 ): void {
 	res
 		.status(202)

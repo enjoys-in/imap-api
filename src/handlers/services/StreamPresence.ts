@@ -67,7 +67,8 @@ export class StreamPresence {
 
 		let lastSeen: number | null = null;
 		for (const lease of this.leases.get(connectionId) ?? []) {
-			lastSeen = lastSeen === null ? lease.seenAt : Math.max(lastSeen, lease.seenAt);
+			lastSeen =
+				lastSeen === null ? lease.seenAt : Math.max(lastSeen, lease.seenAt);
 		}
 
 		const missedWindows =

@@ -44,7 +44,9 @@ function remember(key: string, value: ThreadListing) {
 
 function intParam(value: unknown, fallback: number, min: number, max: number) {
 	const parsed = Math.floor(Number(value));
-	return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+	return Number.isFinite(parsed)
+		? Math.min(max, Math.max(min, parsed))
+		: fallback;
 }
 
 function boolParam(value: unknown, fallback: boolean): boolean {
@@ -52,13 +54,20 @@ function boolParam(value: unknown, fallback: boolean): boolean {
 	return value === true || value === "true" || value === "1";
 }
 
-async function sentPath(imap: ImapService, except: string): Promise<string | null> {
+async function sentPath(
+	imap: ImapService,
+	except: string,
+): Promise<string | null> {
 	const sent = findSentFolder(await imap.listMailboxes());
 	return sent && sent.path !== except ? sent.path : null;
 }
 
 /** Shape a conversation for clients, reusing the regular message format. */
-function present(thread: ThreadSummary, accountId: string, withMessages: boolean) {
+function present(
+	thread: ThreadSummary,
+	accountId: string,
+	withMessages: boolean,
+) {
 	const enriched = thread.messages.map((message) => ({
 		...enrichEmailList([message], message.path, accountId)[0],
 		folder: message.path,
@@ -68,7 +77,10 @@ function present(thread: ThreadSummary, accountId: string, withMessages: boolean
 	return {
 		...summary,
 		latest: enriched[enriched.length - 1] ?? null,
-		uids: thread.messages.map((message) => ({ folder: message.path, uid: message.uid })),
+		uids: thread.messages.map((message) => ({
+			folder: message.path,
+			uid: message.uid,
+		})),
 		...(withMessages ? { messages: enriched } : {}),
 	};
 }
@@ -208,7 +220,10 @@ export class ImapThreadService {
 			: null;
 		const memo = key ? listings.get(key) : undefined;
 		// With CONDSTORE the key changes on any flag change; otherwise keep it brief.
-		if (memo && (status?.highestModseq || Date.now() - memo.at < LISTING_TTL_MS)) {
+		if (
+			memo &&
+			(status?.highestModseq || Date.now() - memo.at < LISTING_TTL_MS)
+		) {
 			return memo.value;
 		}
 
@@ -232,7 +247,10 @@ export class ImapThreadService {
 			const uids = messages.map((message) => message.uid);
 			const serverGroups =
 				!sent && uids.length > 0
-					? await imap.serverThreads(path, `${Math.min(...uids)}:${Math.max(...uids)}`)
+					? await imap.serverThreads(
+							path,
+							`${Math.min(...uids)}:${Math.max(...uids)}`,
+						)
 					: null;
 			if (serverGroups) {
 				source = "server";
@@ -265,7 +283,10 @@ export class ImapThreadService {
 				threadId: target.thread_id as string,
 			});
 			found.push(
-				...(await imap.fetchThreadMessagesByUid(folder, uids.slice(-MAX_CONVERSATION))),
+				...(await imap.fetchThreadMessagesByUid(
+					folder,
+					uids.slice(-MAX_CONVERSATION),
+				)),
 			);
 		}
 		return found.length > 0 ? found : [target];
@@ -284,7 +305,8 @@ export class ImapThreadService {
 			[`${target.path}\u0000${target.uid}`, target],
 		]);
 		const searched = new Set<string>();
-		const root = target.references[0] ?? target.in_reply_to ?? target.message_id ?? null;
+		const root =
+			target.references[0] ?? target.in_reply_to ?? target.message_id ?? null;
 		const known = new Set(
 			[target.message_id, target.in_reply_to, ...target.references].filter(
 				(id): id is string => Boolean(id),
@@ -292,19 +314,33 @@ export class ImapThreadService {
 		);
 
 		for (let round = 0; round < SEARCH_ROUNDS; round++) {
-			const fresh = [...known].filter((id) => !searched.has(id)).slice(0, MAX_IDS_PER_ROUND);
+			const fresh = [...known]
+				.filter((id) => !searched.has(id))
+				.slice(0, MAX_IDS_PER_ROUND);
 			if (fresh.length === 0) break;
 			for (const id of fresh) searched.add(id);
 
 			let grew = false;
 			for (const folder of folders) {
-				const uids = await imap.searchUids(folder, idSearch(fresh, round === 0 ? root : null));
-				const missing = uids.filter((uid) => !byKey.has(`${folder}\u0000${uid}`));
+				const uids = await imap.searchUids(
+					folder,
+					idSearch(fresh, round === 0 ? root : null),
+				);
+				const missing = uids.filter(
+					(uid) => !byKey.has(`${folder}\u0000${uid}`),
+				);
 				if (missing.length === 0) continue;
-				const fetched = await imap.fetchThreadMessagesByUid(folder, missing.slice(0, MAX_CONVERSATION));
+				const fetched = await imap.fetchThreadMessagesByUid(
+					folder,
+					missing.slice(0, MAX_CONVERSATION),
+				);
 				for (const message of fetched) {
 					byKey.set(`${folder}\u0000${message.uid}`, message);
-					for (const id of [message.message_id, message.in_reply_to, ...message.references]) {
+					for (const id of [
+						message.message_id,
+						message.in_reply_to,
+						...message.references,
+					]) {
 						if (id) known.add(id);
 					}
 					grew = true;

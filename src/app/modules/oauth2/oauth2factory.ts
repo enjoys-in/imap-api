@@ -5,16 +5,40 @@ import type {
 import { GithubAuthProvider } from "./provider/GithubAuthProvider";
 import { GoogleAuthProvider } from "./provider/GoogleAuthProvider";
 
-export class AuthProviderFactory {
-	private static _authProviders: Record<string, IAuthProvider> = {};
-	private static _sessions: Record<string, string> = {};
-	static createProvider(
+const authProviders: Record<string, IAuthProvider> = {};
+const sessions: Record<string, string> = {};
+
+function validateInputs(
+	clientId: string,
+	clientSecret: string,
+	redirectUri: string,
+): void {
+	if (!clientId || clientId.trim() === "") {
+		throw new Error("Client ID cannot be empty.");
+	}
+
+	if (!clientSecret || clientSecret.trim() === "") {
+		throw new Error("Client Secret cannot be empty.");
+	}
+
+	if (!redirectUri || redirectUri.trim() === "") {
+		throw new Error("Redirect URI cannot be empty.");
+	}
+
+	const redirectUrlRegex = /^(https?):\/\/[^\s$.?#].[^\s]*$/;
+	if (!redirectUrlRegex.test(redirectUri)) {
+		throw new Error("Redirect URI is not a valid URL.");
+	}
+}
+
+export const AuthProviderFactory = {
+	createProvider(
 		providerName: AuthProvidersList,
 		clientId: string,
 		clientSecret: string,
 		redirectUri: string,
 	): IAuthProvider {
-		AuthProviderFactory.validateInputs(clientId, clientSecret, redirectUri);
+		validateInputs(clientId, clientSecret, redirectUri);
 		switch (providerName.toLowerCase()) {
 			case "google":
 				return new GoogleAuthProvider(clientId, clientSecret, redirectUri);
@@ -23,33 +47,11 @@ export class AuthProviderFactory {
 			default:
 				throw new Error(`Provider ${providerName} not supported.`);
 		}
-	}
-	private static validateInputs(
-		clientId: string,
-		clientSecret: string,
-		redirectUri: string,
-	): void {
-		if (!clientId || clientId.trim() === "") {
-			throw new Error("Client ID cannot be empty.");
-		}
-
-		if (!clientSecret || clientSecret.trim() === "") {
-			throw new Error("Client Secret cannot be empty.");
-		}
-
-		if (!redirectUri || redirectUri.trim() === "") {
-			throw new Error("Redirect URI cannot be empty.");
-		}
-
-		const redirectUrlRegex = /^(https?):\/\/[^\s$.?#].[^\s]*$/;
-		if (!redirectUrlRegex.test(redirectUri)) {
-			throw new Error("Redirect URI is not a valid URL.");
-		}
-	}
-	static providerStore() {
-		return AuthProviderFactory._authProviders;
-	}
-	static authSessions() {
-		return AuthProviderFactory._sessions;
-	}
-}
+	},
+	providerStore() {
+		return authProviders;
+	},
+	authSessions() {
+		return sessions;
+	},
+};

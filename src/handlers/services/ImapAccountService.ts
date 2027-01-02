@@ -29,22 +29,31 @@ interface TestResult {
 
 const UNREACHABLE = /ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/;
 
-const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-const bool = (value: unknown) => value === true || value === "true" || value === 1;
+const text = (value: unknown) =>
+	typeof value === "string" ? value.trim() : "";
+const bool = (value: unknown) =>
+	value === true || value === "true" || value === 1;
+const errorMessage = (error: unknown) =>
+	error instanceof Error ? error.message : String(error);
+const errorStatus = (error: unknown) =>
+	(error as { status?: number } | null)?.status;
 
 async function testImap(body: Record<string, unknown>): Promise<TestResult> {
 	const host = text(body.imap_host);
 	const port = Number(body.imap_port);
 	try {
 		await assertMailServerAllowed("IMAP", host, port);
-	} catch (error: any) {
-		return { ok: false, error: error.message };
+	} catch (error) {
+		return { ok: false, error: errorMessage(error) };
 	}
 	const probe = new ImapFlow({
 		host,
 		port,
 		secure: bool(body.imap_secure),
-		auth: { user: text(body.imap_username), pass: String(body.imap_password ?? "") },
+		auth: {
+			user: text(body.imap_username),
+			pass: String(body.imap_password ?? ""),
+		},
 		logger: false,
 		tls: { servername: host },
 		connectionTimeout: 15_000,
@@ -67,8 +76,8 @@ async function testSmtp(body: Record<string, unknown>): Promise<TestResult> {
 	const port = Number(body.smtp_port) || (secure ? 465 : 587);
 	try {
 		await assertMailServerAllowed("SMTP", host, port);
-	} catch (error: any) {
-		return { ok: false, error: error.message };
+	} catch (error) {
+		return { ok: false, error: errorMessage(error) };
 	}
 	const transport = createTransport({
 		host,
@@ -84,9 +93,11 @@ async function testSmtp(body: Record<string, unknown>): Promise<TestResult> {
 	try {
 		await transport.verify();
 		return { ok: true, error: null };
-	} catch (error: any) {
-		const reason = error?.message ?? String(error);
-		if (UNREACHABLE.test(`${error?.code} ${reason}`)) {
+	} catch (error) {
+		const reason =
+			(error as { message?: string } | null)?.message ?? String(error);
+		const code = (error as { code?: unknown } | null)?.code;
+		if (UNREACHABLE.test(`${code} ${reason}`)) {
 			return {
 				ok: false,
 				unreachable: true,
@@ -156,7 +167,12 @@ export class ImapAccountService {
 			try {
 				await testLimiter.consume(String(connectionId));
 			} catch {
-				return sendError(res, "Too many connection tests. Wait a minute.", undefined, 429);
+				return sendError(
+					res,
+					"Too many connection tests. Wait a minute.",
+					undefined,
+					429,
+				);
 			}
 			const body = (req.body ?? {}) as Record<string, unknown>;
 			const smtpOnly = bool(body.smtpOnly);
@@ -241,12 +257,24 @@ export class ImapAccountService {
 			}
 
 			let smtpWarning: string | null = null;
-			const smtpKeys = ["smtp_host", "smtp_port", "smtp_secure", "smtp_username", "smtp_password", "smtp_shares_login"];
+			const smtpKeys = [
+				"smtp_host",
+				"smtp_port",
+				"smtp_secure",
+				"smtp_username",
+				"smtp_password",
+				"smtp_shares_login",
+			];
 			if (smtpKeys.some((key) => body[key] !== undefined)) {
 				const next = smtpWithStored(account, body);
 				const result = await testSmtp(next);
 				if (!result.ok && !result.unreachable) {
-					return sendError(res, `SMTP check failed: ${result.error}`, undefined, 400);
+					return sendError(
+						res,
+						`SMTP check failed: ${result.error}`,
+						undefined,
+						400,
+					);
 				}
 				smtpWarning = result.error;
 				Object.assign(account, {
@@ -277,8 +305,8 @@ export class ImapAccountService {
 				},
 				"Account updated",
 			);
-		} catch (error: any) {
-			return sendError(res, error, undefined, error?.status);
+		} catch (error) {
+			return sendError(res, error, undefined, errorStatus(error));
 		}
 	}
 
@@ -304,15 +332,21 @@ export class ImapAccountService {
 					.execute();
 				// Folders, messages, quotas, tokens, grants, push subscriptions and
 				// settings go with it through ON DELETE CASCADE.
-				await manager.getRepository(ImapUsersEmailConnectionEntity).delete({ id });
+				await manager
+					.getRepository(ImapUsersEmailConnectionEntity)
+					.delete({ id });
 			});
 			ImapFactory.removeInstance(id);
 			ImapFactory.removeInstance(email);
 			await imapCache.invalidateUser(email);
 			res.clearCookie("access_token");
-			return sendSuccess(res, { id: `acc-${id}`, deleted: true }, "Account removed");
-		} catch (error: any) {
-			return sendError(res, error, undefined, error?.status);
+			return sendSuccess(
+				res,
+				{ id: `acc-${id}`, deleted: true },
+				"Account removed",
+			);
+		} catch (error) {
+			return sendError(res, error, undefined, errorStatus(error));
 		}
 	}
 }

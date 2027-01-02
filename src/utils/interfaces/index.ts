@@ -13,11 +13,11 @@ export function PartialType<T>(BaseClass: new () => T): new () => Partial<T> {
 export interface CustomResponse {
 	success: boolean;
 	message: string;
-	result: null | Record<string, any>;
-	[key: string]: any;
+	result: null | object;
+	[key: string]: unknown;
 }
 
 export interface InterceptorsSettings {
-	response: Record<string, any>;
+	response: Record<string, unknown>;
 	isEnable?: boolean;
 }

@@ -18,19 +18,19 @@ const API_KEY_EXEMPT = [
 	/^\/oauth\/(authorize|token|register)\/?$/,
 	/^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/mcp)?\/?$/,
 ];
-export class AppMiddlewares {
+export const AppMiddlewares = {
 	/**
 	 * Attaches a Socket.IO server instance to the request object.
 	 *
 	 * @param {Server} io - The Socket.IO server instance to be attached.
 	 * @return {Function} Middleware function that adds the io instance to the request object and calls the next middleware.
 	 */
-	static attachIoToRequestHandler(io: Server) {
+	attachIoToRequestHandler(io: Server) {
 		return (req: Request, res: Response, next: NextFunction) => {
 			req.io = io;
 			next();
 		};
-	}
+	},
 
 	/**
 	 * Middleware to protect API routes.
@@ -41,7 +41,7 @@ export class AppMiddlewares {
 	 * @param {Response} res - The response object.
 	 * @param {NextFunction} next - The next middleware function.
 	 */
-	public static isApiProtected() {
+	isApiProtected() {
 		Logging.dev("API Route are Protected");
 		return (req: Request, res: Response, next: NextFunction) => {
 			if (API_KEY_EXEMPT.some((pattern) => pattern.test(req.path))) {
@@ -86,7 +86,7 @@ export class AppMiddlewares {
 			req.clientSecret = apiKey;
 			next();
 		};
-	}
+	},
 	/**
 	 * Sets the X-Request-Id and X-Platform headers in the request and response objects.
 	 *
@@ -94,7 +94,7 @@ export class AppMiddlewares {
 	 * @param {Response} res - The response object.
 	 * @param {NextFunction} next - The next function in the middleware chain.
 	 */
-	public static IRequestHeaders() {
+	IRequestHeaders() {
 		Logging.dev("IRequestHeaders ID Initiated");
 		return (req: Request, res: Response, next: NextFunction) => {
 			const requestId = Helpers.RequestId();
@@ -103,8 +103,8 @@ export class AppMiddlewares {
 			res.setHeader("X-Platform", "AIRAPI - ENJOYS");
 			next();
 		};
-	}
-	public static async SecureApiRoutesWithValidateSignature(
+	},
+	async SecureApiRoutesWithValidateSignature(
 		req: Request,
 		res: Response,
 		next: NextFunction,
@@ -184,5 +184,5 @@ export class AppMiddlewares {
 				.end();
 			return;
 		}
-	}
-}
+	},
+};

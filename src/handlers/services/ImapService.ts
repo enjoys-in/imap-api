@@ -1,3 +1,7 @@
+import { EventEmitter } from "node:events";
+import type { Readable } from "node:stream";
+import { dmarcPassByDkim } from "@/handlers/helpers/dmarc.helper";
+import { markSharedNamespace } from "@/handlers/helpers/folder.helper";
 import { Logging } from "@/logs";
 import type {
 	AttachmentInfo,
@@ -14,10 +18,6 @@ import {
 	type SearchObject,
 } from "imapflow";
 import { type ParsedMail, simpleParser } from "mailparser";
-import { dmarcPassByDkim } from "@/handlers/helpers/dmarc.helper";
-import { markSharedNamespace } from "@/handlers/helpers/folder.helper";
-import { EventEmitter } from "node:events";
-import type { Readable } from "node:stream";
 import {
 	CapabilityManager,
 	CapabilityNotSupportedError,
@@ -62,7 +62,13 @@ const MESSAGE_QUERY: FetchQueryObject = {
 const UID_BATCH = 500;
 
 /** Server events re-emitted by ImapService so listeners survive reconnects. */
-const FORWARDED_EVENTS = ["exists", "expunge", "flags", "close", "error"] as const;
+const FORWARDED_EVENTS = [
+	"exists",
+	"expunge",
+	"flags",
+	"close",
+	"error",
+] as const;
 
 /** ImapService event carrying a NotifyEvent. */
 const NOTIFY_EVENT = "notify";
@@ -92,6 +98,16 @@ interface FlowInternals {
 	): UntaggedHandler | undefined;
 	currentRequest?: { command?: string; attributes?: unknown[] } | false;
 }
+
+/** A listed folder with the counters syncFolders reads while it is open. */
+export type SyncedFolder = ListResponse & {
+	id: number;
+	total_count: number;
+	unseen_count: number;
+	uidValidity: number | null;
+	uidNext: number | null;
+	highestModseq: string | null;
+};
 
 export interface FolderStatus {
 	box: ListResponse;
@@ -190,11 +206,17 @@ function parseReferences(headers: Buffer | undefined): string[] {
 	const line = text
 		.split(/\r?\n/)
 		.find((entry) => /^references\s*:/i.test(entry));
-	return line ? (line.slice(line.indexOf(":") + 1).match(MESSAGE_ID_PATTERN) ?? []) : [];
+	return line
+		? (line.slice(line.indexOf(":") + 1).match(MESSAGE_ID_PATTERN) ?? [])
+		: [];
 }
 
-function toThreadMessage(path: string, message: FetchMessageObject): ThreadMessage {
-	const inReplyTo = message.envelope?.inReplyTo?.match(MESSAGE_ID_PATTERN)?.[0] ?? null;
+function toThreadMessage(
+	path: string,
+	message: FetchMessageObject,
+): ThreadMessage {
+	const inReplyTo =
+		message.envelope?.inReplyTo?.match(MESSAGE_ID_PATTERN)?.[0] ?? null;
 	return {
 		...toEmailSummary(message),
 		path,
@@ -219,7 +241,6 @@ function flattenThread(node: unknown, into: number[]): number[] {
 	return into;
 }
 
-
 /**
  * Key for a per-folder result map: the folder name, as clients expect, or
  * the full path when another folder already uses that name (Archive/2023
@@ -231,7 +252,6 @@ export function folderResultKey(
 ): string {
 	return box.name in results ? box.path : box.name;
 }
-
 
 export interface MailboxSession {
 	info: {
@@ -412,7 +432,11 @@ export class ImapService {
 			}
 			// XOAUTH2 tokens expire: build every connection with a current one.
 			this.initClient(await this.config.getAccessToken());
-		} else if ((this.client as any)?._connectCalled || !this.client.usable) {
+		} else if (
+			(this.client as unknown as { _connectCalled?: boolean } | undefined)
+				?._connectCalled ||
+			!this.client.usable
+		) {
 			// ImapFlow strictly prohibits re-using an instance once connect() has been called.
 			// If connect was previously called or client is not usable, create a fresh ImapFlow instance:
 			this.initClient();
@@ -555,7 +579,7 @@ export class ImapService {
 
 	async logout() {
 		try {
-			if (this.client && this.client.usable) {
+			if (this.client?.usable) {
 				return await this.client.logout();
 			}
 		} catch (_) {}
@@ -622,7 +646,17 @@ export class ImapService {
 		});
 	}
 	async globalSync(email: string) {
-		const emails: any = {};
+		const emails: Record<
+			string,
+			{
+				info: ListResponse;
+				totalCount: number;
+				uidNext: number | null;
+				unreadCount: number;
+				emails: EmailSummary[];
+				hasMore: boolean;
+			}
+		> = {};
 		if (!this.client.authenticated) {
 			await this.authenticate();
 		}
@@ -655,15 +689,9 @@ export class ImapService {
 			messages: emails,
 		};
 	}
-	async syncFolders(): Promise<
-		| ({
-				total_count: string;
-				unseen_count: string;
-		  } & ListResponse)[]
-		| null
-	> {
+	async syncFolders(): Promise<SyncedFolder[] | null> {
 		const mailboxList = await this.listMailboxes();
-		const response: any[] = [];
+		const response: SyncedFolder[] = [];
 		let id = 1;
 		for (const mailbox of mailboxList) {
 			let totalCount = 0;
@@ -678,7 +706,9 @@ export class ImapService {
 					const opened = this.client.mailbox;
 					if (opened) {
 						totalCount = opened.exists;
-						uidValidity = opened.uidValidity ? Number(opened.uidValidity) : null;
+						uidValidity = opened.uidValidity
+							? Number(opened.uidValidity)
+							: null;
 						uidNext = opened.uidNext ?? null;
 						highestModseq = opened.highestModseq
 							? String(opened.highestModseq)
@@ -756,7 +786,9 @@ export class ImapService {
 			const emails: EmailSummary[] = [];
 			const endSeq = totalCount - skip;
 			const unseen =
-				totalCount > 0 ? await client.search({ seen: false }, { uid: true }) : [];
+				totalCount > 0
+					? await client.search({ seen: false }, { uid: true })
+					: [];
 			const unseenCount = Array.isArray(unseen) ? unseen.length : 0;
 
 			if (endSeq < 1) {
@@ -1039,7 +1071,11 @@ export class ImapService {
 				Object.assign(new Error(`Message ${uid} was not found in ${mailbox}`), {
 					status: 404,
 				});
-			const info = await client.fetchOne(uid, { uid: true, size: true }, { uid: true });
+			const info = await client.fetchOne(
+				uid,
+				{ uid: true, size: true },
+				{ uid: true },
+			);
 			if (!info) throw notFound();
 			if ((info.size ?? 0) > maxBytes) {
 				const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
@@ -1050,7 +1086,11 @@ export class ImapService {
 					{ status: 413 },
 				);
 			}
-			const message = await client.fetchOne(uid, { uid: true, source: true }, { uid: true });
+			const message = await client.fetchOne(
+				uid,
+				{ uid: true, source: true },
+				{ uid: true },
+			);
 			if (!message || !message.source) throw notFound();
 			return message.source;
 		});
@@ -1231,7 +1271,8 @@ export class ImapService {
 		return (
 			this.isIdling() &&
 			this._capabilities.supports(ImapCapability.IDLE) &&
-			(!path || (Boolean(mailbox) && (mailbox as { path: string }).path === path))
+			(!path ||
+				(Boolean(mailbox) && (mailbox as { path: string }).path === path))
 		);
 	}
 
@@ -1274,12 +1315,17 @@ export class ImapService {
 				exists: opened.exists,
 				uidValidity: Number(opened.uidValidity),
 				uidNext: opened.uidNext,
-				highestModseq: opened.highestModseq ? String(opened.highestModseq) : null,
+				highestModseq: opened.highestModseq
+					? String(opened.highestModseq)
+					: null,
 			};
 			const messages: ThreadMessage[] = [];
 			if (opened.exists > 0) {
 				const start = Math.max(1, opened.exists - window + 1);
-				for await (const message of client.fetch(`${start}:*`, this.threadQuery())) {
+				for await (const message of client.fetch(
+					`${start}:*`,
+					this.threadQuery(),
+				)) {
 					messages.push(toThreadMessage(path, message));
 				}
 			}
@@ -1288,13 +1334,20 @@ export class ImapService {
 	}
 
 	/** Specific messages of a folder, by UID, with threading headers. */
-	async fetchThreadMessagesByUid(path: string, uids: number[]): Promise<ThreadMessage[]> {
+	async fetchThreadMessagesByUid(
+		path: string,
+		uids: number[],
+	): Promise<ThreadMessage[]> {
 		if (uids.length === 0) return [];
 		return this.inMailbox(path, async (client) => {
 			const found: ThreadMessage[] = [];
-			for await (const message of client.fetch(uids.join(","), this.threadQuery(), {
-				uid: true,
-			})) {
+			for await (const message of client.fetch(
+				uids.join(","),
+				this.threadQuery(),
+				{
+					uid: true,
+				},
+			)) {
 				found.push(toThreadMessage(path, message));
 			}
 			return found;
@@ -1314,12 +1367,15 @@ export class ImapService {
 	 * Server-side threading: UID THREAD REFERENCES (RFC 5256) over a UID range.
 	 * Returns groups of UIDs, or null when the server lacks or refuses it.
 	 */
-	async serverThreads(path: string, uidRange: string): Promise<number[][] | null> {
+	async serverThreads(
+		path: string,
+		uidRange: string,
+	): Promise<number[][] | null> {
 		if (!this.hasServerThreading()) return null;
 		try {
 			return await this.inMailbox(path, async (client) => {
 				const groups: number[][] = [];
-				const response = await (client as any).exec(
+				const response = await (client as unknown as FlowInternals).exec(
 					"UID THREAD",
 					[
 						{ type: "ATOM", value: "REFERENCES" },
@@ -1330,7 +1386,7 @@ export class ImapService {
 					],
 					{
 						untagged: {
-							THREAD: async (untagged: { attributes?: unknown[] }) => {
+							THREAD: async (untagged: UntaggedResponse) => {
 								for (const branch of untagged?.attributes ?? []) {
 									const uids = flattenThread(branch, []);
 									if (uids.length > 0) groups.push(uids);
@@ -1342,15 +1398,18 @@ export class ImapService {
 				response?.next?.();
 				return groups;
 			});
-		} catch (error: any) {
-			Logging.dev(`[serverThreads] ${path}: ${error?.message ?? error}`);
+		} catch (error) {
+			Logging.dev(
+				`[serverThreads] ${path}: ${error instanceof Error ? error.message : error}`,
+			);
 			return null;
 		}
 	}
 
 	/** True when CONDSTORE (RFC 7162) is enabled on this connection. */
 	condstoreEnabled(): boolean {
-		const enabled = (this.client as unknown as { enabled?: Set<string> }).enabled;
+		const enabled = (this.client as unknown as { enabled?: Set<string> })
+			.enabled;
 		return Boolean(enabled?.has("CONDSTORE"));
 	}
 
@@ -1371,12 +1430,22 @@ export class ImapService {
 			return null;
 		}
 		const qresync = Boolean(
-			(this.client as unknown as { enabled?: Set<string> }).enabled?.has("QRESYNC"),
+			(this.client as unknown as { enabled?: Set<string> }).enabled?.has(
+				"QRESYNC",
+			),
 		);
 		const path = selected.path;
 		const vanished: number[] = [];
-		const onVanished = (event: { path?: string; uid?: number; vanished?: boolean }) => {
-			if (event?.vanished && event.path === path && typeof event.uid === "number") {
+		const onVanished = (event: {
+			path?: string;
+			uid?: number;
+			vanished?: boolean;
+		}) => {
+			if (
+				event?.vanished &&
+				event.path === path &&
+				typeof event.uid === "number"
+			) {
 				vanished.push(event.uid);
 			}
 		};
@@ -1429,14 +1498,15 @@ export class ImapService {
 				];
 				const run = async (charset: string) => {
 					const sorted: number[] = [];
-					const response = await (client as any).exec(
+					const response = await (client as unknown as FlowInternals).exec(
 						"UID SORT",
 						[program, { type: "ATOM", value: charset }, ...criteria],
 						{
 							untagged: {
-								SORT: async (untagged: { attributes?: { value?: unknown }[] }) => {
+								SORT: async (untagged: UntaggedResponse) => {
 									for (const attribute of untagged?.attributes ?? []) {
-										const value = attribute?.value;
+										const value = (attribute as { value?: unknown } | null)
+											?.value;
 										if (typeof value === "string" && /^\d+$/.test(value)) {
 											sorted.push(Number(value));
 										}
@@ -1452,13 +1522,16 @@ export class ImapService {
 					return await run("UTF-8");
 				} catch (error) {
 					// Every RFC 5256 server must accept US-ASCII; UTF-8 is optional.
+					// biome-ignore lint/suspicious/noControlCharactersInRegex: the range is the whole US-ASCII set, so \x00 is its lower bound
 					const ascii = JSON.stringify(criteria).match(/[^\x00-\x7f]/) === null;
 					if (!ascii) throw error;
 					return run("US-ASCII");
 				}
 			});
-		} catch (error: any) {
-			Logging.dev(`[serverSort] ${path}: ${error?.message ?? error}`);
+		} catch (error) {
+			Logging.dev(
+				`[serverSort] ${path}: ${error instanceof Error ? error.message : error}`,
+			);
 			return null;
 		}
 	}
@@ -1491,7 +1564,10 @@ export class ImapService {
 		return result;
 	}
 
-	private async uidsWhere(path: string, query: SearchObject): Promise<number[]> {
+	private async uidsWhere(
+		path: string,
+		query: SearchObject,
+	): Promise<number[]> {
 		return this.inMailbox(path, async (client) => {
 			const found = await client.search(query, { uid: true });
 			return Array.isArray(found) ? found : [];
@@ -1567,11 +1643,7 @@ export class ImapService {
 		const copied = await this.inMailbox(source, (client) =>
 			client.messageCopy(uid.join(","), destination, { uid: true }),
 		);
-		return this.confirmed(
-			`copy messages to "${destination}"`,
-			source,
-			copied,
-		);
+		return this.confirmed(`copy messages to "${destination}"`, source, copied);
 	}
 
 	async markAsRead(uid: number[], mailbox = "INBOX") {
@@ -1822,7 +1894,7 @@ export class ImapService {
 				for (const line of lines) {
 					if (/^\s/.test(line)) {
 						if (currentHeader) {
-							parsedHeaders[currentHeader] += " " + line.trim();
+							parsedHeaders[currentHeader] += ` ${line.trim()}`;
 						}
 					} else {
 						const colonIdx = line.indexOf(":");
@@ -1843,8 +1915,10 @@ export class ImapService {
 				messageId,
 				headers: parsedHeaders,
 			};
-		} catch (error: any) {
-			Logging.dev(`[fetchLatestMessageContext] Error: ${error?.message}`);
+		} catch (error) {
+			Logging.dev(
+				`[fetchLatestMessageContext] Error: ${error instanceof Error ? error.message : undefined}`,
+			);
 			return null;
 		}
 	}

@@ -59,7 +59,10 @@ function addressList(value: unknown): string[] {
 }
 
 /** References for a reply: the parent's chain plus the parent itself (RFC 5322 3.6.4). */
-function replyReferences(parentId: string, parentReferences: unknown): string[] {
+function replyReferences(
+	parentId: string,
+	parentReferences: unknown,
+): string[] {
 	const chain =
 		typeof parentReferences === "string"
 			? parentReferences.split(/\s+/).filter(Boolean)
@@ -69,11 +72,20 @@ function replyReferences(parentId: string, parentReferences: unknown): string[] 
 	return [...chain.filter((id) => id !== parentId), parentId];
 }
 
+/** An attachment as the client sends it; every field is checked before use. */
+interface AttachmentInput {
+	content?: unknown;
+	encoding?: unknown;
+	filename?: unknown;
+	contentType?: unknown;
+	cid?: unknown;
+}
+
 function attachmentsFrom(value: unknown): Mail.Attachment[] | undefined {
 	if (!Array.isArray(value) || value.length === 0) return undefined;
 	// Only inline content is accepted. A `path` or `href` would make
 	// nodemailer read a file on this server or fetch a URL from it.
-	return value.map((att: any, index: number) => {
+	return value.map((att: AttachmentInput | null | undefined, index: number) => {
 		if (typeof att?.content !== "string" || att.content.length === 0) {
 			throw new Error(
 				`Attachment ${index + 1} must carry its data in "content" (base64)`,
@@ -111,7 +123,11 @@ export async function composeMessage(
 		to: asList(input.to),
 		cc: asList(input.cc),
 		bcc: asList(input.bcc),
-		subject: input.subject ? String(input.subject) : options.draft ? "" : "(No Subject)",
+		subject: input.subject
+			? String(input.subject)
+			: options.draft
+				? ""
+				: "(No Subject)",
 		text: bodyText || undefined,
 		html: bodyHtml || (bodyText ? textToHtml(bodyText) : undefined),
 		attachments: attachmentsFrom(input.attachments),
@@ -119,7 +135,10 @@ export async function composeMessage(
 
 	if (typeof input.replyToMessageId === "string" && input.replyToMessageId) {
 		mailOptions.inReplyTo = input.replyToMessageId;
-		mailOptions.references = replyReferences(input.replyToMessageId, input.references);
+		mailOptions.references = replyReferences(
+			input.replyToMessageId,
+			input.references,
+		);
 	}
 
 	const composed = new MailComposer(mailOptions).compile();

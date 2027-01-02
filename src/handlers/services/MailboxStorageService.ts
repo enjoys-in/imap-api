@@ -2,9 +2,44 @@ import { MailboxEntity, MailboxQuotaEntity } from "@/factory/entities";
 import { ImapUsersEmailConnectionEntity } from "@/factory/entities/imap.entity";
 import { InjectRepository } from "@/factory/typeorm";
 import { Logging } from "@/logs";
+import type { ListResponse, StatusObject } from "imapflow";
 import { imapCache } from "../cache/ImapCacheService";
 import { toClientMailbox } from "../helpers/email.helper";
 import { messageStorageService } from "./MessageStorageService";
+import type { ClientQuota } from "./QuotaService";
+
+/**
+ * A folder as imapflow lists it (optionally with its STATUS), or an already
+ * flattened record that carries snake_case counters.
+ */
+export type RawMailbox = Partial<Omit<ListResponse, "status">> & {
+	path: string;
+	status?: Partial<StatusObject>;
+	special_use?: string | null;
+	total_count?: string | number;
+	unseen_count?: string | number;
+	messages?: number;
+	unseen?: number;
+	uidValidity?: bigint | number | string | null;
+	uid_validity?: bigint | number | string | null;
+	uidNext?: number | null;
+	uid_next?: number | null;
+	highestModseq?: bigint | number | string | null;
+	highest_modseq?: bigint | number | string | null;
+};
+
+interface RawQuotaUsage {
+	usage?: number | string;
+	used?: number | string;
+	limit?: number | string;
+}
+
+/** A quota as imapflow's getQuota returns it, or with `message`/`usage` keys. */
+export interface RawQuota {
+	storage?: RawQuotaUsage;
+	message?: RawQuotaUsage;
+	messages?: RawQuotaUsage;
+}
 
 const sameValidity = (
 	stored: string | number | null | undefined,
@@ -54,9 +89,9 @@ export class MailboxStorageService {
 			if (owner?.imap_username) {
 				await imapCache.invalidateEmailBody(owner.imap_username, mailbox.path);
 			}
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[MailboxStorage] Body cache invalidation failed: ${error?.message}`,
+				`[MailboxStorage] Body cache invalidation failed: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
 	}
@@ -95,7 +130,11 @@ export class MailboxStorageService {
 			[{ connection_id: connectionId, name: path, path }],
 			["connection_id", "path"],
 		);
-		return (await this.getMailboxByPath(connectionId, path))!;
+		const created = await this.getMailboxByPath(connectionId, path);
+		if (!created) {
+			throw new Error(`Mailbox ${path} could not be stored`);
+		}
+		return created;
 	}
 
 	/**
@@ -104,7 +143,7 @@ export class MailboxStorageService {
 	 */
 	async saveMailboxes(
 		connectionId: number,
-		rawMailboxes: any[],
+		rawMailboxes: RawMailbox[],
 	): Promise<MailboxEntity[]> {
 		if (!rawMailboxes || rawMailboxes.length === 0) {
 			return [];
@@ -113,8 +152,7 @@ export class MailboxStorageService {
 		const entities: Partial<MailboxEntity>[] = rawMailboxes.map((box) => {
 			const totalCount =
 				box.total_count ?? box.status?.messages ?? box.messages;
-			const unseenCount =
-				box.unseen_count ?? box.status?.unseen ?? box.unseen;
+			const unseenCount = box.unseen_count ?? box.status?.unseen ?? box.unseen;
 			const uidValidity =
 				box.status?.uidValidity ?? box.uidValidity ?? box.uid_validity;
 			const uidNext = box.status?.uidNext ?? box.uidNext ?? box.uid_next;
@@ -131,7 +169,11 @@ export class MailboxStorageService {
 				subscribed: Boolean(box.subscribed),
 				...(totalCount !== undefined && { total_count: Number(totalCount) }),
 				...(unseenCount !== undefined && { unseen_count: Number(unseenCount) }),
-				...(uidValidity != null && { uid_validity: uidValidity }),
+				...(uidValidity != null && {
+					// The pg driver sends a bigint as its decimal string anyway.
+					uid_validity:
+						typeof uidValidity === "bigint" ? String(uidValidity) : uidValidity,
+				}),
 				...(uidNext != null && { uid_next: uidNext }),
 				...(modseq && { highest_modseq: String(modseq) }),
 			};
@@ -231,9 +273,10 @@ export class MailboxStorageService {
 	 */
 	async saveQuota(
 		connectionId: number,
-		mailbox = "INBOX",
-		quotaData: any,
+		mailbox: string | undefined,
+		quotaData: RawQuota,
 	): Promise<MailboxQuotaEntity> {
+		const path = mailbox ?? "INBOX";
 		const quota = this.normalizeQuota(quotaData);
 		if (!quota) {
 			throw new Error("Quota is not available from the IMAP server");
@@ -248,14 +291,14 @@ export class MailboxStorageService {
 		const storagePercentage =
 			quota.storageLimit > 0
 				? Math.min(
-					Number(((quota.storageUsed / quota.storageLimit) * 100).toFixed(2)),
-					999.99,
+						Number(((quota.storageUsed / quota.storageLimit) * 100).toFixed(2)),
+						999.99,
 					)
 				: 0;
 
 		const entityData: Partial<MailboxQuotaEntity> = {
 			connection_id: connectionId,
-			mailbox,
+			mailbox: path,
 			storage_used: quota.storageUsed,
 			storage_limit: quota.storageLimit,
 			storage_percentage: storagePercentage,
@@ -265,12 +308,16 @@ export class MailboxStorageService {
 
 		await this.quotaRepo.upsert([entityData], ["connection_id", "mailbox"]);
 
-		return (await this.quotaRepo.findOne({
-			where: { connection_id: connectionId, mailbox },
-		}))!;
+		const saved = await this.quotaRepo.findOne({
+			where: { connection_id: connectionId, mailbox: path },
+		});
+		if (!saved) {
+			throw new Error(`Quota for ${path} could not be stored`);
+		}
+		return saved;
 	}
 
-	private normalizeQuota(raw: any) {
+	private normalizeQuota(raw: RawQuota | null | undefined) {
 		const storage = raw?.storage;
 		const messages = raw?.message ?? raw?.messages;
 		if (!storage && !messages) {
@@ -304,14 +351,14 @@ export class MailboxStorageService {
 	formatMailboxesForClient(
 		entities: MailboxEntity[],
 		accountId: string,
-	): any[] {
+	): ReturnType<typeof toClientMailbox>[] {
 		return entities.map((box, index) => toClientMailbox(box, accountId, index));
 	}
 
 	/**
 	 * Format MailboxQuotaEntity into standard client quota schema.
 	 */
-	formatQuotaForClient(quota: MailboxQuotaEntity): any {
+	formatQuotaForClient(quota: MailboxQuotaEntity): ClientQuota {
 		return {
 			storage: {
 				used: Number(quota.storage_used),

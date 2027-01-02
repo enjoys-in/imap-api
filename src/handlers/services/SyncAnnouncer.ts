@@ -37,12 +37,14 @@ export function announceDelta(
 			newCount: delta.added.length,
 			totalCount: delta.totalCount,
 			unreadCount: delta.unseenCount,
-			messages: delta.added.slice(-NEW_MESSAGE_PREVIEW_LIMIT).map((message) => ({
-				uid: message.uid,
-				from: message.from,
-				subject: message.subject,
-				date: message.date,
-			})),
+			messages: delta.added
+				.slice(-NEW_MESSAGE_PREVIEW_LIMIT)
+				.map((message) => ({
+					uid: message.uid,
+					from: message.from,
+					subject: message.subject,
+					date: message.date,
+				})),
 			quota,
 			...deferred,
 		});

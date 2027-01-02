@@ -200,7 +200,11 @@ export class MessageSyncService {
 		});
 	}
 
-	private async storedPage(mailbox: MailboxEntity, offset: number, limit: number) {
+	private async storedPage(
+		mailbox: MailboxEntity,
+		offset: number,
+		limit: number,
+	) {
 		const synced =
 			mailbox.synced_uid_next !== null &&
 			mailbox.synced_uid_next !== undefined &&
@@ -418,7 +422,12 @@ export class MessageSyncService {
 		const currentValue = asModseq(box.info.highestModseq);
 		const current = currentValue !== null ? currentValue.toString() : null;
 
-		if (baseline && current && baselineValue !== null && currentValue !== null) {
+		if (
+			baseline &&
+			current &&
+			baselineValue !== null &&
+			currentValue !== null
+		) {
 			if (currentValue <= baselineValue) {
 				// Nothing changed in the folder since the last full reconcile.
 				return { removed: [], updated: [], modseqSafe: true };
@@ -441,7 +450,10 @@ export class MessageSyncService {
 		}
 
 		if (current && imap.condstoreEnabled()) {
-			return { ...(await this.reconcileAll(box, mailbox.id, fresh)), modseqSafe: true };
+			return {
+				...(await this.reconcileAll(box, mailbox.id, fresh)),
+				modseqSafe: true,
+			};
 		}
 
 		// No CONDSTORE: re-read flags of the newest rows, and find removals
@@ -522,7 +534,10 @@ export class MessageSyncService {
 		box: MailboxSession,
 		mailboxId: number,
 		fresh: Set<number>,
-	): Promise<{ removed: number[]; updated: { uid: number; flags: string[] }[] }> {
+	): Promise<{
+		removed: number[];
+		updated: { uid: number; flags: string[] }[];
+	}> {
 		const removed: number[] = [];
 		const updated: { uid: number; flags: string[] }[] = [];
 		const rows: MessageEntity[] = [];
@@ -644,7 +659,10 @@ export class MessageSyncService {
 				const flags = current.get(row.uid);
 				return flags !== undefined && !sameFlags(row.flags, flags);
 			})
-			.map((row) => ({ uid: row.uid, flags: current.get(row.uid) as string[] }));
+			.map((row) => ({
+				uid: row.uid,
+				flags: current.get(row.uid) as string[],
+			}));
 
 		await messageStorageService.deleteUids(mailboxId, removed);
 		await messageStorageService.updateFlags(mailboxId, updated);

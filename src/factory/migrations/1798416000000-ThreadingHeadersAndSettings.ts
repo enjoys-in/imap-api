@@ -4,7 +4,9 @@ import type { MigrationInterface, QueryRunner } from "typeorm";
  * Threading headers on stored messages and per-account web app settings.
  * Idempotent, like the previous migration.
  */
-export class ThreadingHeadersAndSettings1798416000000 implements MigrationInterface {
+export class ThreadingHeadersAndSettings1798416000000
+	implements MigrationInterface
+{
 	name = "ThreadingHeadersAndSettings1798416000000";
 
 	public async up(queryRunner: QueryRunner): Promise<void> {
@@ -26,10 +28,10 @@ export class ThreadingHeadersAndSettings1798416000000 implements MigrationInterf
 				"updated_at" timestamp NOT NULL DEFAULT now()
 			)
 		`);
-		const index = queryRunner.connection.namingStrategy.indexName("user_settings", [
-			"connection_id",
-			"section",
-		]);
+		const index = queryRunner.connection.namingStrategy.indexName(
+			"user_settings",
+			["connection_id", "section"],
+		);
 		await queryRunner.query(
 			`CREATE UNIQUE INDEX IF NOT EXISTS "${index}" ON "user_settings" ("connection_id", "section")`,
 		);
@@ -37,7 +39,11 @@ export class ThreadingHeadersAndSettings1798416000000 implements MigrationInterf
 
 	public async down(queryRunner: QueryRunner): Promise<void> {
 		await queryRunner.query(`DROP TABLE IF EXISTS "user_settings"`);
-		await queryRunner.query(`ALTER TABLE "messages" DROP COLUMN IF EXISTS "message_references"`);
-		await queryRunner.query(`ALTER TABLE "messages" DROP COLUMN IF EXISTS "in_reply_to"`);
+		await queryRunner.query(
+			`ALTER TABLE "messages" DROP COLUMN IF EXISTS "message_references"`,
+		);
+		await queryRunner.query(
+			`ALTER TABLE "messages" DROP COLUMN IF EXISTS "in_reply_to"`,
+		);
 	}
 }

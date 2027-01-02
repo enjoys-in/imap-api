@@ -27,12 +27,13 @@ export class ImapHardening1798329600000 implements MigrationInterface {
 		);
 
 		// ── email_connections: one account per login name, ignoring case ──
-		const duplicates: { login: string; count: string }[] = await queryRunner.query(
-			`SELECT LOWER("imap_username") AS login, COUNT(*) AS count
+		const duplicates: { login: string; count: string }[] =
+			await queryRunner.query(
+				`SELECT LOWER("imap_username") AS login, COUNT(*) AS count
 			   FROM "email_connections"
 			  GROUP BY LOWER("imap_username")
 			 HAVING COUNT(*) > 1`,
-		);
+			);
 		if (duplicates.length > 0) {
 			throw new Error(
 				`email_connections has logins that differ only by letter case; merge or delete them, then rerun: ${duplicates
@@ -41,7 +42,9 @@ export class ImapHardening1798329600000 implements MigrationInterface {
 			);
 		}
 		// DEV synchronize may have created a case-sensitive index under this name.
-		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_email_connections_imap_username"`);
+		await queryRunner.query(
+			`DROP INDEX IF EXISTS "UQ_email_connections_imap_username"`,
+		);
 		await queryRunner.query(
 			`CREATE UNIQUE INDEX "UQ_email_connections_imap_username" ON "email_connections" (LOWER("imap_username"))`,
 		);
@@ -108,14 +111,18 @@ export class ImapHardening1798329600000 implements MigrationInterface {
 			`CREATE UNIQUE INDEX IF NOT EXISTS "${endpointIndex}" ON "push_subscriptions" ("endpoint")`,
 		);
 
-		await queryRunner.query(`ALTER TABLE "mailboxes" DROP COLUMN IF EXISTS "synced_modseq"`);
+		await queryRunner.query(
+			`ALTER TABLE "mailboxes" DROP COLUMN IF EXISTS "synced_modseq"`,
+		);
 		await queryRunner.query(
 			`ALTER TABLE "mailboxes" ALTER COLUMN "uid_next" TYPE integer USING LEAST("uid_next", 2147483647)::integer`,
 		);
 		await queryRunner.query(
 			`ALTER TABLE "oauth_grants" DROP COLUMN IF EXISTS "redirect_uri_explicit"`,
 		);
-		await queryRunner.query(`DROP INDEX IF EXISTS "UQ_email_connections_imap_username"`);
+		await queryRunner.query(
+			`DROP INDEX IF EXISTS "UQ_email_connections_imap_username"`,
+		);
 		for (const column of [
 			"oauth_expires_at",
 			"oauth_access_token",

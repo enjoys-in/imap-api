@@ -185,11 +185,10 @@ async function forward(
 				`more than ${MAX_FORWARDS_PER_HOUR} messages were forwarded in the last hour`,
 			);
 		}
-		const [full] = await ctx.imap.fetchMessagesByUids(
-			ctx.path,
-			[message.uid],
-			{ uid: true, source: true },
-		);
+		const [full] = await ctx.imap.fetchMessagesByUids(ctx.path, [message.uid], {
+			uid: true,
+			source: true,
+		});
 		if (!full?.source) throw new Error("the message could not be read");
 		const user = await imapBaseService.getUserById(ctx.connectionId);
 		if (!user) throw new Error("the account was not found");

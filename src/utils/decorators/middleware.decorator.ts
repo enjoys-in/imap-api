@@ -1,4 +1,23 @@
-import type { NextFunction, Request, RequestHandler, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
+
+/** A middleware class with an `activate(req, res, next)` method, as taken by `UseMiddleware`. */
+interface MiddlewareClass {
+	activate(req: Request, res: Response, next: () => void): unknown;
+}
+
+type RouteArgs = [Request, Response, NextFunction];
+
+/** Signature shared by the decorators here that work on both a class and a single method. */
+type ClassOrMethodDecorator = (
+	target: object,
+	propertyKey?: string | symbol,
+	descriptor?: PropertyDescriptor,
+) => PropertyDescriptor | undefined;
+
+/** The prototype of a decorated class, whose methods get wrapped. */
+function prototypeOf(target: object): Record<string, unknown> {
+	return (target as { prototype: Record<string, unknown> }).prototype;
+}
 
 /**
  * A decorator that applies middleware to a controller or individual controller methods.
@@ -11,19 +30,21 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
  * middleware applied.
  *
  */
-export function UseMiddleware<T>(middlewareInstance: any): any {
-	return (
-		target: any,
-		propertyKey?: string | symbol,
-		descriptor?: PropertyDescriptor,
+export function UseMiddleware<T>(
+	middlewareInstance: new () => MiddlewareClass,
+): ClassDecorator & MethodDecorator {
+	const decorator: ClassOrMethodDecorator = (
+		target,
+		propertyKey,
+		descriptor,
 	) => {
 		if (propertyKey && descriptor) {
 			// Method decorator
 			const originalMethod = descriptor.value;
 			const instance = new middlewareInstance();
 
-			descriptor.value = function (...args: any[]) {
-				const [req, res, next] = args;
+			descriptor.value = function (...args: unknown[]) {
+				const [req, res] = args as RouteArgs;
 				instance.activate(req, res, () => {
 					originalMethod.apply(this, args); // Preserve `this` context
 				});
@@ -33,17 +54,18 @@ export function UseMiddleware<T>(middlewareInstance: any): any {
 		}
 		if (!propertyKey && !descriptor) {
 			// Class decorator
-			const methodNames = Object.getOwnPropertyNames(target.prototype).filter(
+			const prototype = prototypeOf(target);
+			const methodNames = Object.getOwnPropertyNames(prototype).filter(
 				(methodName) => methodName !== "constructor",
 			);
 
 			for (const methodName of methodNames) {
-				const originalMethod = target.prototype[methodName];
+				const originalMethod = prototype[methodName];
 				if (typeof originalMethod === "function") {
 					const instance = new middlewareInstance();
 
-					target.prototype[methodName] = function (...args: any[]) {
-						const [req, res, next] = args;
+					prototype[methodName] = function (this: unknown, ...args: unknown[]) {
+						const [req, res] = args as RouteArgs;
 						instance.activate(req, res, () => {
 							originalMethod.apply(this, args); // Preserve `this` context
 						});
@@ -52,35 +74,36 @@ export function UseMiddleware<T>(middlewareInstance: any): any {
 			}
 		}
 	};
+	return decorator as ClassDecorator & MethodDecorator;
 }
 
 export function Middleware(
 	middleware: (req: Request, res: Response, next: NextFunction) => void,
-): any {
-	return (
-		target: any,
-		propertyKey?: string | symbol,
-		descriptor?: PropertyDescriptor,
+): ClassDecorator & MethodDecorator {
+	const decorator: ClassOrMethodDecorator = (
+		target,
+		propertyKey,
+		descriptor,
 	) => {
 		// Class decorator (only 1 argument is passed)
 		if (
 			typeof propertyKey === "undefined" &&
 			typeof descriptor === "undefined"
 		) {
-			const classConstructor = target;
+			const prototype = prototypeOf(target);
 
 			// Get all the method names in the class (excluding the constructor)
-			const methodNames = Object.getOwnPropertyNames(
-				classConstructor.prototype,
-			).filter((methodName) => methodName !== "constructor");
+			const methodNames = Object.getOwnPropertyNames(prototype).filter(
+				(methodName) => methodName !== "constructor",
+			);
 
 			// Apply middleware to all methods in the class
 			for (const methodName of methodNames) {
-				const originalMethod = classConstructor.prototype[methodName];
+				const originalMethod = prototype[methodName];
 
 				if (typeof originalMethod === "function") {
-					classConstructor.prototype[methodName] = function (...args: any[]) {
-						const [req, res, next] = args;
+					prototype[methodName] = function (this: unknown, ...args: unknown[]) {
+						const [req, res] = args as RouteArgs;
 						middleware(req, res, () => {
 							originalMethod.apply(this, args); // Preserve `this` context
 						});
@@ -92,8 +115,8 @@ export function Middleware(
 		else if (propertyKey && descriptor) {
 			const originalMethod = descriptor.value;
 
-			descriptor.value = function (...args: any[]) {
-				const [req, res, next] = args;
+			descriptor.value = function (...args: unknown[]) {
+				const [req, res] = args as RouteArgs;
 				middleware(req, res, () => {
 					originalMethod.apply(this, args); // Preserve `this` context
 				});
@@ -102,4 +125,5 @@ export function Middleware(
 			return descriptor;
 		}
 	};
+	return decorator as ClassDecorator & MethodDecorator;
 }

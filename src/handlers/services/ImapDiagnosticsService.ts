@@ -1,4 +1,3 @@
-import { folderWatcher } from "./FolderWatcher";
 import type { Request, Response } from "express";
 import { imapCache } from "../cache/ImapCacheService";
 import { ImapFactory } from "../factory/ImapFactory";
@@ -9,13 +8,16 @@ import {
 	sendSuccess,
 } from "../helpers/response.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
-import { type JobOwner, ImapJobProcessor } from "../jobs/ImapJobProcessor";
-import { ImapJobType } from "../jobs/types";
+import { ImapJobProcessor, type JobOwner } from "../jobs/ImapJobProcessor";
+import { type ImapJobPayloads, ImapJobType } from "../jobs/types";
+import { folderWatcher } from "./FolderWatcher";
 import imapBaseService from "./imapBaseService";
 
 function jobOwner(req: Request): JobOwner {
 	const email = req.user?.email as string | undefined;
-	const connectionId = Number(req.user?.uid || (req.user as any)?.mid);
+	const connectionId = Number(
+		req.user?.uid || (req.user as { mid?: string } | undefined)?.mid,
+	);
 	if (!email || !connectionId) {
 		throw new Error("Login required");
 	}
@@ -125,7 +127,7 @@ export class ImapDiagnosticsService {
 				});
 			}
 
-			const capsToCheck = capabilities || [capability!];
+			const capsToCheck = capabilities ?? (capability ? [capability] : []);
 			const result = capMgr.supportsBatch(capsToCheck);
 
 			return sendSuccess(res, {
@@ -168,7 +170,7 @@ export class ImapDiagnosticsService {
 
 			const { type, ...extra } = req.body as {
 				type: string;
-				[key: string]: any;
+				[key: string]: unknown;
 			};
 
 			if (!type) throw new Error("Job type is required");
@@ -182,13 +184,16 @@ export class ImapDiagnosticsService {
 
 			// Identity comes from the login only: body fields must never be able
 			// to point a job at another account.
-			const { userEmail: _ignoredEmail, connectionId: _ignoredId, ...fields } =
-				extra;
+			const {
+				userEmail: _ignoredEmail,
+				connectionId: _ignoredId,
+				...fields
+			} = extra;
 			const payload = {
 				...fields,
 				userEmail: owner.email,
 				connectionId: owner.connectionId,
-			} as any;
+			} as unknown as ImapJobPayloads[ImapJobType];
 			const job = ImapJobProcessor.dispatch(type as ImapJobType, payload);
 
 			return sendAccepted(res, "Job dispatched", {

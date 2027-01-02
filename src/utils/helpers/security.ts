@@ -142,29 +142,28 @@ export class Security {
 	/**
 	 * Asynchronously generates an encryption object with `Encrypt` and `Decrypt` methods.
 	 *
-	 * @return {Promise<{Encrypt: (data: any) => string, Decrypt: (text: any) => any}>} An object with `Encrypt` and `Decrypt` methods.
+	 * @return {Promise<{Encrypt: (data: string | object) => string, Decrypt: (text: string) => string}>} An object with `Encrypt` and `Decrypt` methods.
 	 * The `Encrypt` method encrypts the given data and returns a string in the format of `${iv}:${encrypted}`.
 	 * The `Decrypt` method decrypts the given text and returns the decrypted data.
 	 */
 	async DataToEncyptedStringWithIV() {
 		return {
-			Encrypt(data: any): string {
-				if (typeof data === "object") {
-					data = JSON.stringify(data);
-				}
+			Encrypt(data: string | object): string {
+				const plain = typeof data === "object" ? JSON.stringify(data) : data;
 				const iv = crypto.randomBytes(IV_LENGTH);
 				const cipher = crypto.createCipheriv(
 					ALGORITHM,
 					Buffer.from(ENCRYPTION_KEY),
 					iv,
 				);
-				let encrypted = cipher.update(data);
+				let encrypted = cipher.update(plain);
 				encrypted = Buffer.concat([encrypted, cipher.final()]);
 				return `${iv.toString(ENCODING)}:${encrypted.toString(ENCODING)}`;
 			},
-			Decrypt(text: any): any {
+			Decrypt(text: string): string {
 				const textParts = text.split(":");
-				const iv = Buffer.from(textParts.shift(), ENCODING);
+				// split() always yields at least one element, so shift() is defined.
+				const iv = Buffer.from(textParts.shift() ?? "", ENCODING);
 				const encryptedText = Buffer.from(textParts.join(":"), ENCODING);
 				const decipher = crypto.createDecipheriv(
 					ALGORITHM,
@@ -182,24 +181,28 @@ export class Security {
 	/**
 	 * Encrypts or decrypts the given data using the AES encryption algorithm.
 	 *
-	 * @param {any} data - The data to be encrypted or decrypted.
+	 * @param {string | object} data - The data to be encrypted or decrypted.
 	 * @param {string} [secret] - The secret key used for encryption and decryption. If not provided, the default encryption key will be used.
 	 * @return {{EncryptToString: () => string, DecryptFromString: () => string}} An object with two methods:
 	 * - `EncryptToString`: Encrypts the data and returns it as a string.
 	 * - `DecryptFromString`: Decrypts the data from a string and returns it as a string.
 	 */
-	EncryptDecryptData(data: any, secret?: string) {
+	EncryptDecryptData(data: string | object, secret?: string) {
+		// Shared by both methods: EncryptToString stringifies it in place.
+		let value = data;
 		return {
 			EncryptToString: () => {
-				if (typeof data === "object") {
-					data = JSON.stringify(data);
+				if (typeof value === "object") {
+					value = JSON.stringify(value);
 				}
-				return CryptoJS.AES.encrypt(data, secret || ENCRYPTION_KEY).toString();
+				return CryptoJS.AES.encrypt(value, secret || ENCRYPTION_KEY).toString();
 			},
 			DecryptFromString: () => {
-				return CryptoJS.AES.decrypt(data, secret || ENCRYPTION_KEY).toString(
-					CryptoJS.enc.Utf8,
-				);
+				// Ciphertext is always a string; objects are only passed to encrypt.
+				return CryptoJS.AES.decrypt(
+					value as string,
+					secret || ENCRYPTION_KEY,
+				).toString(CryptoJS.enc.Utf8);
 			},
 		};
 	}
@@ -209,14 +212,14 @@ export class Security {
 	 *
 	 * @param {RoutingMethods} method - The HTTP method used for the request.
 	 * @param {string} uri - The URI of the request.
-	 * @param {any} body - The body of the request.
+	 * @param {unknown} body - The body of the request.
 	 * @param {string} clientSecret - The client secret used for generating the signature.
 	 * @return {Promise<string>} A promise that resolves to the generated signature.
 	 */
 	async GenerateSignature(
 		method: RoutingMethods,
 		uri: string,
-		body?: any,
+		body?: unknown,
 		clientSecret?: string,
 	): Promise<string> {
 		let decodedString: string;
@@ -235,7 +238,7 @@ export class Security {
 	 *
 	 * @param {string} method - The HTTP method of the request.
 	 * @param {string} uri - The URI of the request.
-	 * @param {any} body - The body of the request.
+	 * @param {unknown} body - The body of the request.
 	 * @param {string} clientSecret - The client secret used to generate the signature.
 	 * @param {string} providedSignature - The hex signature the client sent.
 	 * @return {Promise<boolean>} Whether the provided signature matches.
@@ -243,7 +246,7 @@ export class Security {
 	async VerifySignature(
 		method: RoutingMethods,
 		uri: string,
-		body: any,
+		body: unknown,
 		clientSecret: string,
 		providedSignature: string,
 	): Promise<boolean> {
@@ -269,31 +272,30 @@ export class Security {
 		const baseUrl = url[0];
 		const queryParam = url[1].split("&");
 
-		wholeUrl = `${baseUrl}?${queryParam.sort().join("&")}`;
+		const sortedUrl = `${baseUrl}?${queryParam.sort().join("&")}`;
 
-		return this.fixedEncodeURIComponent(wholeUrl);
+		return this.fixedEncodeURIComponent(sortedUrl);
 	}
 	/**
 	 * A recursive function that sorts the parameters of an object in alphabetical order.
 	 *
-	 * @param {Record<string, any>} object - The object whose parameters need to be sorted.
-	 * @return {Record<string, any>} The object with sorted parameters.
+	 * @param {unknown} value - The value whose object keys need to be sorted.
+	 * @return {unknown} The value with object keys sorted at every level.
 	 */
-	private sortBodyParams(object: Record<string, any>): Record<string, any> {
-		if (typeof object !== "object" || object === null) {
-			return object;
+	private sortBodyParams(value: unknown): unknown {
+		if (typeof value !== "object" || value === null) {
+			return value;
 		}
 
-		if (Array.isArray(object)) {
-			return object.map((item) => this.sortBodyParams(item));
+		if (Array.isArray(value)) {
+			return value.map((item) => this.sortBodyParams(item));
 		}
 
-		const sortedObject: any = {};
-		Object.keys(object)
-			.sort()
-			.forEach((key) => {
-				sortedObject[key] = this.sortBodyParams(object[key]);
-			});
+		const source = value as Record<string, unknown>;
+		const sortedObject: Record<string, unknown> = {};
+		for (const key of Object.keys(source).sort()) {
+			sortedObject[key] = this.sortBodyParams(source[key]);
+		}
 		return sortedObject;
 	}
 	/**
@@ -301,13 +303,13 @@ export class Security {
 	 *
 	 * @param {string} method - The HTTP method used.
 	 * @param {string} wholeurl - The complete URL.
-	 * @param {Record<string, any>} requestBody - The request body (optional).
+	 * @param {unknown} requestBody - The request body (optional).
 	 * @return {string} The purified string generated from the input.
 	 */
 	private PurifiedString(
 		method: string,
 		wholeurl: string,
-		requestBody?: Record<string, any>,
+		requestBody?: unknown,
 	): string {
 		const baseArray: string[] = [];
 		baseArray.push(method.toUpperCase());
@@ -371,9 +373,15 @@ export function encryptSecret(plain: string | null | undefined): string {
 	if (isEncryptedSecretV2(plain)) return plain;
 	const iv = crypto.randomBytes(GCM_IV_BYTES);
 	const cipher = crypto.createCipheriv("aes-256-gcm", secretKey(), iv);
-	const ciphertext = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+	const ciphertext = Buffer.concat([
+		cipher.update(plain, "utf8"),
+		cipher.final(),
+	]);
 	const tag = cipher.getAuthTag();
-	return SECRET_V2_PREFIX + Buffer.concat([iv, tag, ciphertext]).toString("base64url");
+	return (
+		SECRET_V2_PREFIX +
+		Buffer.concat([iv, tag, ciphertext]).toString("base64url")
+	);
 }
 
 /**
@@ -386,7 +394,8 @@ export function decryptSecret(
 	stored: string | null | undefined,
 	legacySecret: string,
 ): string {
-	if (stored === null || stored === undefined || stored === "") return stored ?? "";
+	if (stored === null || stored === undefined || stored === "")
+		return stored ?? "";
 	if (isEncryptedSecretV2(stored)) {
 		const raw = Buffer.from(stored.slice(SECRET_V2_PREFIX.length), "base64url");
 		if (raw.length < GCM_IV_BYTES + GCM_TAG_BYTES) {

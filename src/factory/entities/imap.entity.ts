@@ -164,13 +164,13 @@ export class ImapUsersEmailConnectionEntity {
 					value,
 					__CONFIG__.SECRETS.APP_SECRET,
 				);
-			} catch (error: any) {
+			} catch (error) {
 				// Wrong ENCRYPTION_KEY or a damaged value. Keep the ciphertext:
 				// throwing here would break every query that loads this row, and
 				// blanking it would let the next save destroy the secret. The
 				// mail server simply rejects it as a password.
 				Logging.error(
-					`[email_connections] Could not decrypt ${column} for account ${this.id}: ${error?.message ?? error}`,
+					`[email_connections] Could not decrypt ${column} for account ${this.id}: ${(error as Error | null)?.message ?? error}`,
 				);
 			}
 		}

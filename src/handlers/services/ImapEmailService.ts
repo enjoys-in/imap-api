@@ -7,6 +7,7 @@ import {
 	toClientAttachment,
 } from "../helpers/attachment.helper";
 import { cleanBigIntJson, enrichEmailList } from "../helpers/email.helper";
+import { findTrashFolder } from "../helpers/folder.helper";
 import {
 	requireFolderParam,
 	requireIdentity,
@@ -15,7 +16,6 @@ import {
 	resolveTarget,
 	settleMutation,
 } from "../helpers/mailbox.helper";
-import { findTrashFolder } from "../helpers/folder.helper";
 import { type ResolvedMailbox, readText } from "../helpers/mailbox.resolver";
 import { normalizeEmailBody } from "../helpers/mime.helper";
 import {
@@ -66,7 +66,9 @@ interface SortRequest {
 function readSort(sort: unknown, order: unknown): SortRequest | null {
 	const key = SORT_KEYS[String(sort ?? "date").toLowerCase()];
 	if (!key) {
-		throw new Error("sort must be one of date, arrival, from, subject, size, to");
+		throw new Error(
+			"sort must be one of date, arrival, from, subject, size, to",
+		);
 	}
 	const reverse = String(order ?? "desc").toLowerCase() !== "asc";
 	return key === "DATE" && reverse ? null : { key, reverse };
@@ -97,7 +99,10 @@ function sortValue(message: EmailSummary, key: SortKey): string | number {
 	}
 }
 
-function sortClientSide(messages: EmailSummary[], sort: SortRequest): EmailSummary[] {
+function sortClientSide(
+	messages: EmailSummary[],
+	sort: SortRequest,
+): EmailSummary[] {
 	const direction = sort.reverse ? -1 : 1;
 	return [...messages].sort((a, b) => {
 		const left = sortValue(a, sort.key);
@@ -149,7 +154,9 @@ interface SearchCriteria {
 
 function readFolderPaths(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
-	const paths = value.map((entry) => readText(entry)).filter(Boolean) as string[];
+	const paths = value
+		.map((entry) => readText(entry))
+		.filter(Boolean) as string[];
 	return [...new Set(paths)].slice(0, MAX_SEARCH_FOLDERS);
 }
 
@@ -168,7 +175,9 @@ function readSearchCriteria(raw: unknown): SearchCriteria {
 		return {
 			query: Object.keys(query).length > 0 ? query : { all: true },
 			hasAttachment: Boolean(input.hasAttachment),
-			fileName: input.fileName ? String(input.fileName).toLowerCase() : undefined,
+			fileName: input.fileName
+				? String(input.fileName).toLowerCase()
+				: undefined,
 		};
 	}
 	return { query: { text: String(raw) }, hasAttachment: false };
@@ -179,7 +188,11 @@ async function matchingUids(
 	mailbox: ResolvedMailbox,
 	criteria: SearchCriteria,
 ): Promise<number[]> {
-	const candidates = await imap.searchMessages(mailbox.path, criteria.query, true);
+	const candidates = await imap.searchMessages(
+		mailbox.path,
+		criteria.query,
+		true,
+	);
 	if (!Array.isArray(candidates)) return [];
 	return criteria.hasAttachment || criteria.fileName
 		? withAttachments(imap, mailbox, candidates, criteria.fileName)
@@ -206,7 +219,10 @@ export async function searchFolders(
 			totalCount += uids.length;
 			if (uids.length > 0) {
 				const newest = [...uids].sort((a, b) => b - a).slice(0, limit);
-				const messages = await imap.fetchDetailedMessagesByUids(mailbox.path, newest);
+				const messages = await imap.fetchDetailedMessagesByUids(
+					mailbox.path,
+					newest,
+				);
 				emails.push(
 					...enrichEmailList(
 						cleanBigIntJson(messages),
@@ -305,23 +321,63 @@ function readFlag(value: unknown): boolean {
 
 /** Standard IMAP4rev1 SEARCH keys (RFC 3501 6.4.4) a client may send as an object. */
 const PORTABLE_SEARCH_KEYS = new Set([
-	"all", "seen", "answered", "flagged", "deleted", "draft", "new", "old", "recent",
-	"from", "to", "cc", "bcc", "subject", "body", "text", "keyword", "unKeyword",
-	"header", "since", "before", "on", "sentBefore", "sentOn", "sentSince",
-	"larger", "smaller", "uid", "not", "or",
+	"all",
+	"seen",
+	"answered",
+	"flagged",
+	"deleted",
+	"draft",
+	"new",
+	"old",
+	"recent",
+	"from",
+	"to",
+	"cc",
+	"bcc",
+	"subject",
+	"body",
+	"text",
+	"keyword",
+	"unKeyword",
+	"header",
+	"since",
+	"before",
+	"on",
+	"sentBefore",
+	"sentOn",
+	"sentSince",
+	"larger",
+	"smaller",
+	"uid",
+	"not",
+	"or",
 ]);
-const DATE_SEARCH_KEYS = new Set(["since", "before", "on", "sentBefore", "sentOn", "sentSince"]);
+const DATE_SEARCH_KEYS = new Set([
+	"since",
+	"before",
+	"on",
+	"sentBefore",
+	"sentOn",
+	"sentSince",
+]);
 
 /**
  * Keep only portable search keys (no Gmail-only gmraw/threadId/emailId, no
  * modseq unless the client asks for it on a CONDSTORE server) and turn
  * date strings into Dates, dropping invalid ones.
  */
-function portableSearch(query: Record<string, unknown>, depth = 0): Record<string, unknown> {
+function portableSearch(
+	query: Record<string, unknown>,
+	depth = 0,
+): Record<string, unknown> {
 	const clean: Record<string, unknown> = {};
 	if (depth > 4) return clean;
 	for (const [key, value] of Object.entries(query)) {
-		if (!PORTABLE_SEARCH_KEYS.has(key) || value === undefined || value === null) {
+		if (
+			!PORTABLE_SEARCH_KEYS.has(key) ||
+			value === undefined ||
+			value === null
+		) {
 			continue;
 		}
 		if (DATE_SEARCH_KEYS.has(key)) {
@@ -332,7 +388,9 @@ function portableSearch(query: Record<string, unknown>, depth = 0): Record<strin
 		} else if (key === "or" && Array.isArray(value)) {
 			clean.or = value
 				.filter((part) => part && typeof part === "object")
-				.map((part) => portableSearch(part as Record<string, unknown>, depth + 1));
+				.map((part) =>
+					portableSearch(part as Record<string, unknown>, depth + 1),
+				);
 		} else {
 			clean[key] = value;
 		}
@@ -684,7 +742,7 @@ export class ImapEmailService {
 						? req.body.q
 						: req.query?.q !== undefined
 							? req.query.q
-							: (req.query as any)?.query;
+							: req.query?.query;
 
 			if (!rawQuery) {
 				return sendSuccess(res, { emails: [], totalCount: 0, uids: [] });
@@ -694,7 +752,10 @@ export class ImapEmailService {
 			const imapSearchQuery = criteria.query;
 			const limit = Math.min(
 				500,
-				Math.max(1, Math.floor(Number(req.query?.limit || req.body?.limit) || 50)),
+				Math.max(
+					1,
+					Math.floor(Number(req.query?.limit || req.body?.limit) || 50),
+				),
 			);
 			if (folderPaths.length > 0) {
 				const found = await searchFolders(

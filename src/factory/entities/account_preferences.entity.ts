@@ -1,3 +1,4 @@
+import type { PreferenceObject } from "@/handlers/helpers/preferences.helper";
 import {
 	Column,
 	CreateDateColumn,
@@ -7,7 +8,6 @@ import {
 	PrimaryColumn,
 	UpdateDateColumn,
 } from "typeorm";
-import type { PreferenceObject } from "@/handlers/helpers/preferences.helper";
 import { ImapUsersEmailConnectionEntity } from "./imap.entity";
 
 @Entity("account_preferences")

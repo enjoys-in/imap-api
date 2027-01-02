@@ -1,7 +1,7 @@
 import { PublicRoute } from "@/utils/decorators";
-import type { ImapRequestBody } from "@/utils/interfaces/imap.interface";
 import type { Request, Response } from "express";
 import { sendError, sendSuccess } from "../helpers/response.helper";
+import { calendarSmtpService } from "../services/CalendarSmtpService";
 import { imapAccountService } from "../services/ImapAccountService";
 import { imapAuthService } from "../services/ImapAuthService";
 import { imapDiagnosticsService } from "../services/ImapDiagnosticsService";
@@ -11,13 +11,17 @@ import { imapMailboxService } from "../services/ImapMailboxService";
 import { imapSendService } from "../services/ImapSendService";
 import { imapStreamService } from "../services/ImapStreamService";
 import { imapThreadService } from "../services/ImapThreadService";
-import { messageSourceService } from "../services/MessageSourceService";
 import { mcpTokenApiService } from "../services/McpTokenService";
-import { pushApiService } from "../services/PushApiService";
-import { calendarSmtpService } from "../services/CalendarSmtpService";
+import { messageSourceService } from "../services/MessageSourceService";
 import { preferencesService } from "../services/PreferencesService";
+import { pushApiService } from "../services/PushApiService";
 import { userSettingsService } from "../services/UserSettingsService";
 import { vacationSenderService } from "../services/VacationSenderService";
+
+// Request shapes come from the services so the two cannot drift apart.
+type LoginRequest = Parameters<typeof imapAuthService.loginUser>[0];
+type NewUserRequest = Parameters<typeof imapAuthService.validateNewUser>[0];
+type StreamRequest = Parameters<typeof imapAuthService.setupStream>[0];
 
 /**
  * Controller facade for IMAP operations.
@@ -28,24 +32,17 @@ class ImapController {
 	// ── Authentication & Account ──
 
 	@PublicRoute()
-	async loginUser(
-		req: Request<
-			{},
-			{},
-			Pick<ImapRequestBody, "imap_username" | "imap_password">
-		>,
-		res: Response,
-	) {
+	async loginUser(req: LoginRequest, res: Response) {
 		return imapAuthService.loginUser(req, res);
 	}
 
 	@PublicRoute()
-	async validateNewUser(req: Request<{}, {}, ImapRequestBody>, res: Response) {
+	async validateNewUser(req: NewUserRequest, res: Response) {
 		return imapAuthService.validateNewUser(req, res);
 	}
 
 	@PublicRoute()
-	async setupStream(req: Request<{}, {}, ImapRequestBody>, res: Response) {
+	async setupStream(req: StreamRequest, res: Response) {
 		return imapAuthService.setupStream(req, res);
 	}
 
@@ -305,7 +302,7 @@ class ImapController {
 
 	async getAutomaticReplies(req: Request, res: Response) {
 		try {
-			const userEmail = ((req as any).user?.email ||
+			const userEmail = (req.user?.email ||
 				req.query?.accountEmail ||
 				req.params?.accountId) as string;
 			if (!userEmail) throw new Error("Account email or login required");
@@ -330,7 +327,7 @@ class ImapController {
 
 	async updateAutomaticReplies(req: Request, res: Response) {
 		try {
-			const userEmail = ((req as any).user?.email ||
+			const userEmail = (req.user?.email ||
 				req.body?.accountEmail ||
 				req.params?.accountId) as string;
 			if (!userEmail) throw new Error("Account email or login required");

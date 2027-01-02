@@ -17,7 +17,7 @@ export class SessionHandler {
 	}
 	private _sessionOptions(): session.SessionOptions {
 		return {
-			genid: (req: any) => {
+			genid: () => {
 				return helpers.uuid_v4(); // use UUIDs for session IDs
 			},
 			saveUninitialized: false,

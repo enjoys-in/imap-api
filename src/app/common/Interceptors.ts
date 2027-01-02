@@ -7,7 +7,7 @@ import { HttpException } from "@enjoys/exception";
 const ORIGINAL_RESPONSE = { response: { info: "Interceptor Response" } };
 export class Interceptor {
 	private static app: Application;
-	private myResponse: Record<string, any>;
+	private myResponse: Record<string, unknown>;
 	constructor(
 		private app: Application,
 		private settings: InterceptorsSettings,
@@ -26,12 +26,12 @@ export class Interceptor {
 				res.json = (data) => {
 					if (data && typeof data.then === "function") {
 						return data
-							.then((resData: any) => {
+							.then((resData: unknown) => {
 								res.json = oldJSON;
 
 								return oldJSON.call(res, resData);
 							})
-							.catch((error: any) => {
+							.catch((error: unknown) => {
 								next(error);
 							});
 					}
@@ -60,7 +60,7 @@ export class Interceptor {
 
 	public static useInterceptors(
 		app: Application,
-		settings: { response: Record<string, any>; isEnable?: boolean } = {
+		settings: { response: Record<string, unknown>; isEnable?: boolean } = {
 			...ORIGINAL_RESPONSE,
 			isEnable: false,
 		},

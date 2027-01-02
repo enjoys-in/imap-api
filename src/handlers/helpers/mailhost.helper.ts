@@ -86,7 +86,9 @@ export async function assertMailServerAllowed(
 	}
 
 	const refused = addresses.find((address) =>
-		policy === "public" ? isPrivateAddress(address) : isLinkLocalOrMetadata(address),
+		policy === "public"
+			? isPrivateAddress(address)
+			: isLinkLocalOrMetadata(address),
 	);
 	if (refused) {
 		throw new Error(

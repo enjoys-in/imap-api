@@ -2,12 +2,20 @@
  * A secret from the environment. There are no built-in defaults: a missing (or too short) value stops the
  * process at startup with the variable's name.
  */
-function requiredSecret(name: string, bytes?: { exact?: number; min?: number }): string {
+function requiredSecret(
+	name: string,
+	bytes?: { exact?: number; min?: number },
+): string {
 	const value = process.env[name] ?? "";
 	const len = Buffer.byteLength(value, "utf8");
-	if (!value) throw new Error(`${name} must be set in the environment (there is no default)`);
-	if (bytes?.exact !== undefined && len !== bytes.exact) throw new Error(`${name} must be exactly ${bytes.exact} bytes, got ${len}`);
-	if (bytes?.min !== undefined && len < bytes.min) throw new Error(`${name} must be at least ${bytes.min} bytes, got ${len}`);
+	if (!value)
+		throw new Error(
+			`${name} must be set in the environment (there is no default)`,
+		);
+	if (bytes?.exact !== undefined && len !== bytes.exact)
+		throw new Error(`${name} must be exactly ${bytes.exact} bytes, got ${len}`);
+	if (bytes?.min !== undefined && len < bytes.min)
+		throw new Error(`${name} must be at least ${bytes.min} bytes, got ${len}`);
 	return value;
 }
 
@@ -71,7 +79,10 @@ const __config = {
 		MS_CLIENT_SECRET: process.env.MS_OAUTH_CLIENT_SECRET || "",
 		MS_TENANT: process.env.MS_OAUTH_TENANT || "common",
 		/** Public origin the provider redirects back to; defaults to MCP_PUBLIC_URL / APP_URL. */
-		CALLBACK_BASE: (process.env.MAIL_OAUTH_CALLBACK_BASE || "").replace(/\/+$/, ""),
+		CALLBACK_BASE: (process.env.MAIL_OAUTH_CALLBACK_BASE || "").replace(
+			/\/+$/,
+			"",
+		),
 		/** Where the browser lands after sign-in when the start request names no redirect. */
 		DEFAULT_REDIRECT: process.env.MAIL_OAUTH_DEFAULT_REDIRECT || "",
 		/** Extra origins a start request's ?redirect= may point at (comma separated). */

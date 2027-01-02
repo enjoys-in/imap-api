@@ -9,13 +9,14 @@ export class SimpleQueue extends EventEmitter {
 		this.queueName = this.queueName + queue_name;
 	}
 
-	produce(message: any) {
-		message = typeof message === "string" ? message : JSON.stringify(message);
-		this.queues.set(this.queueName, message);
-		this.emit(this.queueName, message);
+	produce(message: unknown) {
+		const payload =
+			typeof message === "string" ? message : JSON.stringify(message);
+		this.queues.set(this.queueName, payload);
+		this.emit(this.queueName, payload);
 	}
 
-	consume(callback: (data: any) => void) {
+	consume(callback: (data: string) => void) {
 		return new Promise((resolve) => {
 			if (this.queues.size > 0) {
 				this.queues.delete(this.queueName);

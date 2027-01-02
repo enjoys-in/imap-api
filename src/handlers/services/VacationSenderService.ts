@@ -9,12 +9,12 @@ import { formatImapError } from "../helpers/error.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
 import { createSmtpTransport } from "../helpers/smtp.helper";
 import type { ImapService } from "./ImapService";
-import { folderDiffers } from "./folderDiff";
-import imapBaseService from "./imapBaseService";
 import { mailboxStorageService } from "./MailboxStorageService";
 import { type ArrivalEvent, messageSyncService } from "./MessageSyncService";
 import { streamPresence } from "./StreamPresence";
 import { announceSync } from "./SyncAnnouncer";
+import { folderDiffers } from "./folderDiff";
+import imapBaseService from "./imapBaseService";
 
 export interface InboundEmailContext {
 	fromAddress: string;
@@ -42,7 +42,9 @@ const DEFAULT_WATCH_MS = 60_000;
 
 const EMAIL_PATTERN = /[^\s<>(),;:"']+@[^\s<>(),;:"']+/g;
 
-export const emailsIn = (value: string | string[] | undefined | null): string[] => {
+export const emailsIn = (
+	value: string | string[] | undefined | null,
+): string[] => {
 	const text = Array.isArray(value) ? value.join(",") : (value ?? "");
 	return (text.match(EMAIL_PATTERN) ?? []).map((email) => email.toLowerCase());
 };
@@ -119,10 +121,7 @@ function zoneOffsetMs(date: Date, timeZone: string): number {
  * ("...Z", "+05:30") is taken as is; a bare wall-clock time ("2026-12-24T09:00")
  * is read in the responder's time zone, not the server's.
  */
-export function scheduleInstant(
-	value: string | Date,
-	timeZone: string,
-): Date {
+export function scheduleInstant(value: string | Date, timeZone: string): Date {
 	if (value instanceof Date) {
 		return value;
 	}
@@ -273,11 +272,13 @@ export class VacationSenderService {
 
 		const messages = await imap.withMailbox(path, async () => {
 			const found: FetchMessageObject[] = [];
-			for await (const message of imap.getConnection().fetch(
-				uids.join(","),
-				{ uid: true, envelope: true, headers: true, internalDate: true },
-				{ uid: true },
-			)) {
+			for await (const message of imap
+				.getConnection()
+				.fetch(
+					uids.join(","),
+					{ uid: true, envelope: true, headers: true, internalDate: true },
+					{ uid: true },
+				)) {
 				found.push(message);
 			}
 			return found;
@@ -294,7 +295,8 @@ export class VacationSenderService {
 			if (Date.now() - received > MAX_MESSAGE_AGE_MS) {
 				continue;
 			}
-			const id = message.envelope?.messageId || `uid:${message.uid}:${received}`;
+			const id =
+				message.envelope?.messageId || `uid:${message.uid}:${received}`;
 			// Claim the message once; every sync path may report it.
 			const claimed = await engine.setIfAbsent(
 				`vacation_msg:${email}:${id}`,
@@ -329,8 +331,7 @@ export class VacationSenderService {
 			fromAddress: message.envelope?.from?.[0]?.address || "",
 			toAddresses: addresses(message.envelope?.to),
 			ccAddresses: addresses(message.envelope?.cc),
-			returnPath:
-				returnPath === "<>" ? "" : (emailsIn(returnPath)[0] ?? null),
+			returnPath: returnPath === "<>" ? "" : (emailsIn(returnPath)[0] ?? null),
 			subject: message.envelope?.subject || "",
 			messageId: message.envelope?.messageId || undefined,
 			headers,
@@ -459,9 +460,9 @@ export class VacationSenderService {
 			return await this.repo.findOne({
 				where: { account_email: accountEmail.toLowerCase() },
 			});
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[VacationSenderService] getSettings error: ${error?.message}`,
+				`[VacationSenderService] getSettings error: ${error instanceof Error ? error.message : undefined}`,
 			);
 			return null;
 		}
@@ -773,7 +774,7 @@ export class VacationSenderService {
 	private async dispatchVacationEmail(
 		settings: ReplyContent,
 		inbound: InboundEmailContext,
-		userConfig: any,
+		userConfig: Parameters<typeof createSmtpTransport>[0],
 	): Promise<void> {
 		const transport = await createSmtpTransport(userConfig);
 
@@ -823,9 +824,9 @@ export class VacationSenderService {
 				})
 				.getCount();
 			return found > 0;
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[VacationSenderService] contact lookup failed: ${error?.message}`,
+				`[VacationSenderService] contact lookup failed: ${error instanceof Error ? error.message : undefined}`,
 			);
 			return false;
 		}

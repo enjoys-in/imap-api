@@ -6,12 +6,12 @@ import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { match } from "path-to-regexp";
 
-export class JwtAuth {
+export const JwtAuth = {
 	/**
 	 * Verifies a login JWT and returns its user. Throws when the token is
 	 * invalid or expired, or when it is not a USER token.
 	 */
-	static userFromToken(token: string): IUser {
+	userFromToken(token: string): IUser {
 		const decodedToken = jwt.verify(
 			token,
 			__CONFIG__.SECRETS.JWT_SECRET_TOKEN,
@@ -20,7 +20,7 @@ export class JwtAuth {
 			throw new Error("Access Denied");
 		}
 		return decodedToken;
-	}
+	},
 
 	/**
 	 * Validates the user's authorization token.
@@ -30,7 +30,7 @@ export class JwtAuth {
 	 * @param {NextFunction} next - The next function in the middleware chain.
 	 * @return {void} This function does not return a value.
 	 */
-	static authorization(req: Request): string | null {
+	authorization(req: Request): string | null {
 		return (
 			// An explicit token (header or ?token, e.g. EventSource) names the account;
 			// the shared cookie belongs to whichever mailbox signed in last.
@@ -40,15 +40,17 @@ export class JwtAuth {
 			req.cookies?.access_token ||
 			null
 		);
-	}
+	},
 
-	static bearerToken(req: Request): string {
-		return (JwtAuth.authorization(req) ?? "").replace(/^(JWT|Bearer)\s+/i, "").trim();
-	}
+	bearerToken(req: Request): string {
+		return (JwtAuth.authorization(req) ?? "")
+			.replace(/^(JWT|Bearer)\s+/i, "")
+			.trim();
+	},
 
-	static validateUser(req: Request, res: Response, next: NextFunction) {
+	validateUser(req: Request, res: Response, next: NextFunction): void {
 		try {
-			const routeHandler = RouteResolver.mappedRoutes.find((layer: any) => {
+			const routeHandler = RouteResolver.mappedRoutes.find((layer) => {
 				const path = req.originalUrl.split("?")[0];
 				const matcher = match(layer.path, { decode: decodeURIComponent });
 				const result = matcher(path);
@@ -64,7 +66,8 @@ export class JwtAuth {
 				routeHandler && Reflect.getMetadata(PUBLIC_ROUTE_KEY, routeHandler);
 
 			if (isPublicRoute) {
-				return next();
+				next();
+				return;
 			}
 
 			const authHeader = JwtAuth.authorization(req);
@@ -109,18 +112,18 @@ export class JwtAuth {
 			// fetch client secerert from db or redis connection, for eg we use uid as secret
 			req.clientSecret = decodedToken.uid || __CONFIG__.SECRETS.APP_SECRET;
 			next();
-		} catch (error: any) {
+		} catch (error) {
 			res
 				.status(401)
 				.json({
 					message: "Invalid Token",
-					result: error.message,
+					result: (error as Error).message,
 					success: false,
 				})
 				.end();
 			return;
 		}
-	}
+	},
 	/**
 	 * Validates if the user making the request is an admin.
 	 *
@@ -129,7 +132,7 @@ export class JwtAuth {
 	 * @param {NextFunction} next - The next function.
 	 */
 
-	static Me(req: Request, res: Response, next: NextFunction) {
+	Me(req: Request, res: Response, next: NextFunction): void {
 		try {
 			const authHeader = JwtAuth.authorization(req);
 
@@ -168,16 +171,16 @@ export class JwtAuth {
 				})
 				.end();
 			return;
-		} catch (error: any) {
+		} catch (error) {
 			res
 				.status(401)
 				.json({
 					message: "Invalid Token",
-					result: error.message,
+					result: (error as Error).message,
 					success: false,
 				})
 				.end();
 			return;
 		}
-	}
-}
+	},
+};

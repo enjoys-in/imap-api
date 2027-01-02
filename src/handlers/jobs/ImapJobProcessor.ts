@@ -45,6 +45,7 @@ function ownedBy(job: ImapJob, owner: JobOwner): boolean {
  * The queue is in-memory (Map). For production scale you can swap
  * the storage to Redis or BullMQ — the job dispatch API stays the same.
  */
+// biome-ignore lint/complexity/noStaticOnlyClass: ImapJobProcessor.* is the job API used across the app; it owns the shared queues
 export class ImapJobProcessor {
 	private static jobs = new Map<string, ImapJob>();
 	/** Pending job ids per account, oldest first. */
@@ -169,9 +170,10 @@ export class ImapJobProcessor {
 			job.status = "completed";
 			job.result = result;
 			job.completedAt = new Date();
-		} catch (err: any) {
+		} catch (err) {
 			job.status = "failed";
-			job.error = err?.message ?? String(err);
+			const message = (err as { message?: string } | null | undefined)?.message;
+			job.error = message ?? String(err);
 			job.completedAt = new Date();
 			Logging.error(`[ImapJob] ${job.type} failed: ${job.error}`);
 		}

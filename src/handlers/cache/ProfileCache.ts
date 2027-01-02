@@ -14,7 +14,7 @@ export class ProfileCache {
 		return `profile:${email.toLowerCase()}`;
 	}
 
-	async get<T = any>(email: string): Promise<T | undefined> {
+	async get<T = unknown>(email: string): Promise<T | undefined> {
 		const key = this.key(email);
 		if (this.primary?.available) {
 			const value = await this.primary.get<T>(key);

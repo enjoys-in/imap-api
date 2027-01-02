@@ -2,39 +2,54 @@ import { LIFECYCLE_HOOKS_KEY } from "@/utils/helpers/constants";
 import type { Methods } from "@/utils/interfaces/application.interface";
 import { AppEvents } from "@/utils/services/Events";
 
+type LifecycleHook = () => void;
+interface LifecycleModule {
+	onModuleInit?: LifecycleHook;
+	onModuleDestroy?: LifecycleHook;
+	onAppError?: LifecycleHook;
+}
+/** A class registered with the lifecycle-hooks decorator. */
+type LifecycleModuleClass = {
+	new (): LifecycleModule;
+	prototype: Partial<Record<Methods, LifecycleHook>>;
+};
+
+function registeredModules(): LifecycleModuleClass[] {
+	return Reflect.getMetadata(LIFECYCLE_HOOKS_KEY, Reflect) || [];
+}
+
 export class AppLifecycleManager {
-	private modules: any[] = [];
+	private modules: LifecycleModuleClass[] = [];
 	static isAppLifecycleManager = false;
 	static setAppLifecycleManager() {
-		return (AppLifecycleManager.isAppLifecycleManager = true);
+		AppLifecycleManager.isAppLifecycleManager = true;
+		return true;
 	}
 	static initializeModules() {
-		const modules = Reflect.getMetadata(LIFECYCLE_HOOKS_KEY, Reflect) || [];
+		const modules = registeredModules();
 		AppLifecycleManager.prototype.modules = modules;
-		modules.forEach((Module: any) => {
+		for (const Module of modules) {
 			const instance = new Module();
 			if (instance.onModuleInit) instance.onModuleInit();
-		});
+		}
 		AppLifecycleManager.ListenMethods();
 	}
 
 	static destroyModules() {
-		const modules = Reflect.getMetadata(LIFECYCLE_HOOKS_KEY, Reflect) || [];
-		modules.forEach((Module: any) => {
+		for (const Module of registeredModules()) {
 			const instance = new Module();
 			if (instance.onModuleDestroy) instance.onModuleDestroy();
-		});
+		}
 	}
 
 	// Handle App Error and emit `onAppError`
 	static handleAppError(error: Error) {
-		const modules = Reflect.getMetadata(LIFECYCLE_HOOKS_KEY, Reflect) || [];
-		modules.forEach((Module: any) => {
+		for (const Module of registeredModules()) {
 			const instance = new Module();
 			if (instance.onAppError) {
 				AppEvents.emit("error", instance, error);
 			}
-		});
+		}
 	}
 
 	static ListenMethods() {
@@ -45,11 +60,11 @@ export class AppLifecycleManager {
 	}
 	// Helper function to check and execute module methods
 	private checkAndExecute(methodName: Methods): void {
-		this.modules.forEach((Module) => {
+		for (const Module of this.modules) {
 			if (Module.prototype[methodName]) {
-				Module.prototype[methodName]();
+				Module.prototype[methodName]?.();
 			}
-		});
+		}
 	}
 
 	onAppReady(): void {

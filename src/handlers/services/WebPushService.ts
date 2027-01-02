@@ -1,6 +1,6 @@
+import type { PushSubscriptionEntity } from "@/factory/entities";
 import { Logging } from "@/logs";
 import { WebPushError, sendNotification } from "web-push";
-import type { PushSubscriptionEntity } from "@/factory/entities";
 import { formatImapError } from "../helpers/error.helper";
 import { pushSubscriptionService } from "./PushSubscriptionService";
 import { vapidConfig } from "./pushConfig";
@@ -60,7 +60,10 @@ export class WebPushService {
 	}
 
 	async send(
-		subscription: Pick<PushSubscriptionEntity, "id" | "endpoint" | "p256dh" | "auth">,
+		subscription: Pick<
+			PushSubscriptionEntity,
+			"id" | "endpoint" | "p256dh" | "auth"
+		>,
 		payload: PushPayload,
 	): Promise<PushOutcome> {
 		const vapid = vapidConfig();
@@ -83,7 +86,10 @@ export class WebPushService {
 				await this.transport(target, body, options);
 				return "sent";
 			} catch (error) {
-				if (error instanceof WebPushError && GONE_STATUS.has(error.statusCode)) {
+				if (
+					error instanceof WebPushError &&
+					GONE_STATUS.has(error.statusCode)
+				) {
 					await pushSubscriptionService.removeId(subscription.id);
 					return "gone";
 				}

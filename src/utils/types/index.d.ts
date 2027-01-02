@@ -5,7 +5,7 @@ import type { Server } from "socket.io";
 import type { CustomResponse } from "../interfaces";
 import type { FileHandler } from "../interfaces/fileupload.interface";
 import type { IUser } from "../interfaces/user.interface";
-export type Type<C extends object = object> = new (...args: any) => C;
+export type Type<C extends object = object> = new (...args: never[]) => C;
 
 export type AppConfig = typeof __CONFIG__;
 type ENV = {
@@ -52,6 +52,7 @@ declare global {
 		export interface Request {
 			session: {
 				user?: (IUser & JwtPayload) | null;
+				// biome-ignore lint/suspicious/noExplicitAny: session bag is read with ad-hoc keys across every handler; narrowing it would break all of them.
 				[key: string]: any;
 			};
 			io?: Server;

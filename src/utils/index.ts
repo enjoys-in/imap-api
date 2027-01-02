@@ -32,11 +32,15 @@ class Utils {
 	/**
 	 * Signs a JSON Web Token (JWT) with the given payload and key ID.
 	 *
-	 * @param {any} payload - The payload to include in the JWT.
+	 * @param {string | object | Buffer} payload - The payload to include in the JWT.
 	 * @param {string} kid - The key ID to include in the JWT header.
 	 * @return {string} The signed JWT as a string.
 	 */
-	signJWT(payload: any, kid: string, expiresIn: number | TTL = "7d"): string {
+	signJWT(
+		payload: string | object | Buffer,
+		kid: string,
+		expiresIn: number | TTL = "7d",
+	): string {
 		return jwt.sign(payload, __CONFIG__.SECRETS.JWT_SECRET_TOKEN, {
 			expiresIn: helpers.ParseTTL(expiresIn),
 			issuer: "ENJOYS",
@@ -53,9 +57,12 @@ class Utils {
 	 * @description Verifies the given JWT token string against the app's secret key.
 	 * @param {string} token - The JWT token string to verify.
 	 * @param {jwt.VerifyOptions} [options] - An object containing verify options.
-	 * @return {any} The decoded payload.
+	 * @return {string | jwt.JwtPayload | jwt.Jwt} The decoded payload.
 	 */
-	verifyJWT(token: string, options?: jwt.VerifyOptions): any {
+	verifyJWT(
+		token: string,
+		options?: jwt.VerifyOptions,
+	): string | jwt.JwtPayload | jwt.Jwt {
 		return jwt.verify(token, __CONFIG__.SECRETS.JWT_SECRET_TOKEN, options);
 	}
 
@@ -63,9 +70,9 @@ class Utils {
 	 * @function decodeToken
 	 * @description Decodes the given JWT token string and returns the decoded payload.
 	 * @param {string} token - The JWT token string to decode.
-	 * @return {any} The decoded payload.
+	 * @return {string | jwt.JwtPayload | null} The decoded payload.
 	 */
-	decodeToken(token: string): any {
+	decodeToken(token: string): string | jwt.JwtPayload | null {
 		return jwt.decode(token);
 	}
 }

@@ -28,13 +28,25 @@ interface Endpoint {
 	middlewares: Middlewares;
 }
 
+/** What this resolver reads from an express app, router or mounted app. */
+interface RouterLike {
+	stack?: StackItem[];
+	_router?: { stack?: StackItem[] };
+}
+
+interface ExpressRoute {
+	path: string | string[];
+	methods: Record<string, boolean>;
+	stack: Array<{ handle: { name: string } }>;
+}
+
 interface StackItem {
-	route?: any;
+	route?: ExpressRoute;
 	regexp?: RegExp;
 	name?: string;
 	path?: string;
-	handle: any;
-	keys: any[];
+	handle: RouterLike;
+	keys: Array<{ name: string }>;
 	methods: RouteMethods;
 }
 const regExpToParseExpressPathRegExp =
@@ -46,7 +58,8 @@ const EXPRESS_ROOT_PATH_REGEXP_VALUE = "/^\\/?(?=\\/|$)/i";
 const STACK_ITEM_VALID_NAMES = ["router", "bound dispatch", "mounted_app"];
 
 export class RouteResolver {
-	static mappedRoutes: Array<{ path: string; handler: any }> = [];
+	static mappedRoutes: Array<{ path: string; handler: object | undefined }> =
+		[];
 	static dynamicRoutes: { [route: string]: string[] } = {};
 	static matchRoute(
 		path: string,
@@ -71,45 +84,45 @@ export class RouteResolver {
 			onlyPaths: false,
 		},
 	) {
-		RouteResolver.prototype
-			.getEndpoints(AppServer)
-			.forEach((endpoint, key, arr) => {
-				regExpToParseExpressPathRegExp.test(endpoint.path)
-					? (RouteResolver.dynamicRoutes[endpoint.path] = endpoint.methods)
-					: SetAppRoutes.set(endpoint.path, endpoint.methods);
-				const str = `${
-					endpoint.methods.includes("GET")
-						? bold(bgWhite(gray("GET")))
-						: endpoint.methods.includes("POST")
-							? bold(bgCyan(blue("POST")))
-							: endpoint.methods.includes("PATCH")
-								? bold(bgCyan(magenta("PATCH")))
-								: endpoint.methods.includes("PUT")
-									? bold(bgMagenta(green("PUT")))
-									: endpoint.methods.includes("DELETE")
-										? bold(bgWhite(red("DELETE")))
-										: endpoint.methods.includes("ALL")
-											? bold(bgWhite(cyan("ALL")))
-											: endpoint.methods.includes("OPTIONS")
-												? bold(bgWhite(redBright("OPTIONS")))
-												: endpoint.methods.includes("HEAD")
-													? bold(bgWhite(blackBright("HEAD")))
-													: options.onlyPaths
-														? blueBright(endpoint.middlewares.join())
-														: bold(yellow(endpoint.methods.join(", ")))
-				} ${blueBright(endpoint.middlewares.join())} - ${yellow(endpoint.path)}`;
+		for (const endpoint of RouteResolver.prototype.getEndpoints(AppServer)) {
+			if (regExpToParseExpressPathRegExp.test(endpoint.path)) {
+				RouteResolver.dynamicRoutes[endpoint.path] = endpoint.methods;
+			} else {
+				SetAppRoutes.set(endpoint.path, endpoint.methods);
+			}
+			const str = `${
+				endpoint.methods.includes("GET")
+					? bold(bgWhite(gray("GET")))
+					: endpoint.methods.includes("POST")
+						? bold(bgCyan(blue("POST")))
+						: endpoint.methods.includes("PATCH")
+							? bold(bgCyan(magenta("PATCH")))
+							: endpoint.methods.includes("PUT")
+								? bold(bgMagenta(green("PUT")))
+								: endpoint.methods.includes("DELETE")
+									? bold(bgWhite(red("DELETE")))
+									: endpoint.methods.includes("ALL")
+										? bold(bgWhite(cyan("ALL")))
+										: endpoint.methods.includes("OPTIONS")
+											? bold(bgWhite(redBright("OPTIONS")))
+											: endpoint.methods.includes("HEAD")
+												? bold(bgWhite(blackBright("HEAD")))
+												: options.onlyPaths
+													? blueBright(endpoint.middlewares.join())
+													: bold(yellow(endpoint.methods.join(", ")))
+			} ${blueBright(endpoint.middlewares.join())} - ${yellow(endpoint.path)}`;
 
-				if (options.listEndpoints) {
-					Logging.dev(str);
-				}
-			});
+			if (options.listEndpoints) {
+				Logging.dev(str);
+			}
+		}
 
 		// AppServer._router.stack.forEach(this.print.bind([]))
 	}
 	private hasParams(expressPathRegExp: string): boolean {
 		return regexpExpressParamRegexp.test(expressPathRegExp);
 	}
-	private getRouteMethods(route: any): RouteMethods {
+	private getRouteMethods(route: ExpressRoute): RouteMethods {
 		let methods = Object.keys(route.methods);
 
 		methods = methods.filter((method) => method !== "_all");
@@ -117,12 +130,12 @@ export class RouteResolver {
 
 		return methods;
 	}
-	private getRouteMiddlewares(route: any): Middlewares {
-		return route.stack.map((item: any) => {
+	private getRouteMiddlewares(route: ExpressRoute): Middlewares {
+		return route.stack.map((item) => {
 			return item.handle.name || "anonymous";
 		});
 	}
-	private parseExpressRoute(route: any, basePath: string): Endpoint[] {
+	private parseExpressRoute(route: ExpressRoute, basePath: string): Endpoint[] {
 		const paths: string[] = [];
 		if (Array.isArray(route.path)) {
 			paths.push(...route.path);
@@ -135,7 +148,7 @@ export class RouteResolver {
 				basePath && path === "/" ? basePath : `${basePath}${path}`;
 			RouteResolver.mappedRoutes.push({
 				path: completePath,
-				handler: route.stack.map((item: any) => item.handle).pop(),
+				handler: route.stack.map((item) => item.handle).pop(),
 			});
 			const endpoint: Endpoint = {
 				path: completePath,
@@ -148,7 +161,10 @@ export class RouteResolver {
 
 		return endpoints;
 	}
-	private parseExpressPath(expressPathRegExp: RegExp, params: any[]): string {
+	private parseExpressPath(
+		expressPathRegExp: RegExp,
+		params: Array<{ name: string }>,
+	): string {
 		let expressPathRegExpExec = regExpToParseExpressPathRegExp.exec(
 			expressPathRegExp.toString(),
 		);
@@ -176,32 +192,29 @@ export class RouteResolver {
 		return parsedPath as string;
 	}
 	private parseEndpoints(
-		app: any,
+		app: RouterLike,
 		basePath = "",
 		endpoints: Endpoint[] = [],
 	): Endpoint[] {
 		const stack = app.stack || app._router?.stack;
 
 		if (!stack) {
-			endpoints = this.addEndpoints(endpoints, [
+			return this.addEndpoints(endpoints, [
 				{
 					path: basePath,
 					methods: [],
 					middlewares: [],
 				},
 			]);
-		} else {
-			endpoints = this.parseStack(stack, basePath, endpoints);
 		}
-
-		return endpoints;
+		return this.parseStack(stack, basePath, endpoints);
 	}
 
 	private addEndpoints(
 		currentEndpoints: Endpoint[],
 		endpointsToAdd: Endpoint[],
 	): Endpoint[] {
-		endpointsToAdd.forEach((newEndpoint) => {
+		for (const newEndpoint of endpointsToAdd) {
 			const existingEndpoint = currentEndpoints.find(
 				(item) => item.path === newEndpoint.path,
 			);
@@ -215,7 +228,7 @@ export class RouteResolver {
 			} else {
 				currentEndpoints.push(newEndpoint);
 			}
-		});
+		}
 
 		return currentEndpoints;
 	}
@@ -225,11 +238,12 @@ export class RouteResolver {
 		basePath: string,
 		endpoints: Endpoint[],
 	): Endpoint[] {
-		stack.forEach((stackItem) => {
+		let result = endpoints;
+		for (const stackItem of stack) {
 			if (stackItem.route) {
 				const newEndpoints = this.parseExpressRoute(stackItem.route, basePath);
 
-				endpoints = this.addEndpoints(endpoints, newEndpoints);
+				result = this.addEndpoints(result, newEndpoints);
 			} else if (STACK_ITEM_VALID_NAMES.includes(stackItem.name || "")) {
 				const isExpressPathRegexp = regExpToParseExpressPathRegExp.test(
 					stackItem.regexp?.toString() || "",
@@ -254,19 +268,16 @@ export class RouteResolver {
 					newBasePath += `/${regExpPath}`;
 				}
 
-				endpoints = this.parseEndpoints(
-					stackItem.handle,
-					newBasePath,
-					endpoints,
-				);
+				result = this.parseEndpoints(stackItem.handle, newBasePath, result);
 			}
-		});
+		}
 
-		return endpoints;
+		return result;
 	}
 
-	private getEndpoints(app: any): Endpoint[] {
-		const endpoints = this.parseEndpoints(app);
+	private getEndpoints(app: Application): Endpoint[] {
+		// express's public types describe layers differently from the runtime fields read here.
+		const endpoints = this.parseEndpoints(app as unknown as RouterLike);
 
 		return endpoints;
 	}

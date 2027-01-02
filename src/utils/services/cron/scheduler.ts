@@ -24,9 +24,12 @@ export class Scheduler {
 		return cron.validate(cronExpression);
 	}
 }
-export function InitializeCronJobs(targetClass: any) {
+type CronTask = Parameters<typeof cron.schedule>[1];
+export function InitializeCronJobs(targetClass: {
+	prototype: Record<string, CronTask>;
+}) {
 	const methods = Object.getOwnPropertyNames(targetClass.prototype);
-	methods.forEach((methodName) => {
+	for (const methodName of methods) {
 		const cronSchedule = Reflect.getMetadata(
 			METADATA_KEYS.CRONJOB,
 			targetClass.prototype,
@@ -38,5 +41,5 @@ export function InitializeCronJobs(targetClass: any) {
 				`Cron job scheduled for method ${methodName} with schedule ${cronSchedule}`,
 			);
 		}
-	});
+	}
 }

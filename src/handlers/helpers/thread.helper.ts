@@ -114,7 +114,8 @@ export function byHeaders(messages: ThreadMessage[]): ThreadMessage[][] {
 		const subject = baseSubject(message.subject);
 		if (!subject) continue;
 		const self = `msg:${messageKey(message)}`;
-		const linked = message.references.length > 0 || Boolean(message.in_reply_to);
+		const linked =
+			message.references.length > 0 || Boolean(message.in_reply_to);
 		const existing = subjectRoot.get(subject);
 		if (!linked && existing && isReplySubject(message.subject)) {
 			links.union(existing, self);
@@ -138,7 +139,9 @@ function dateOf(message: ThreadMessage): number {
 }
 
 function hasFlag(message: ThreadMessage, flag: string): boolean {
-	const flags = message.flags ? Array.from(message.flags as Iterable<string>) : [];
+	const flags = message.flags
+		? Array.from(message.flags as Iterable<string>)
+		: [];
 	return flags.includes(flag);
 }
 
@@ -148,7 +151,9 @@ export function threadIdFor(group: ThreadMessage[]): string {
 	if (native) return `thr-${native}`;
 	const oldest = [...group].sort((a, b) => dateOf(a) - dateOf(b))[0];
 	const root =
-		oldest?.references[0] ?? oldest?.in_reply_to ?? oldest?.message_id ??
+		oldest?.references[0] ??
+		oldest?.in_reply_to ??
+		oldest?.message_id ??
 		messageKey(oldest);
 	return `thr-${createHash("sha1").update(root.toLowerCase()).digest("base64url").slice(0, 16)}`;
 }
@@ -174,7 +179,9 @@ function isoDate(message: ThreadMessage | undefined): string | null {
 }
 
 export function summarizeThread(group: ThreadMessage[]): ThreadSummary {
-	const messages = [...group].sort((a, b) => dateOf(a) - dateOf(b) || a.uid - b.uid);
+	const messages = [...group].sort(
+		(a, b) => dateOf(a) - dateOf(b) || a.uid - b.uid,
+	);
 	const participants = new Set<string>();
 	for (const message of messages) {
 		for (const address of String(message.from ?? "").split(",")) {
@@ -185,9 +192,13 @@ export function summarizeThread(group: ThreadMessage[]): ThreadSummary {
 	const first = messages[0];
 	return {
 		threadId: threadIdFor(messages),
-		subject: first?.subject || messages.find((m) => m.subject)?.subject || "(No Subject)",
+		subject:
+			first?.subject ||
+			messages.find((m) => m.subject)?.subject ||
+			"(No Subject)",
 		messageCount: messages.length,
-		unreadCount: messages.filter((message) => !hasFlag(message, "\\Seen")).length,
+		unreadCount: messages.filter((message) => !hasFlag(message, "\\Seen"))
+			.length,
 		isFlagged: messages.some((message) => hasFlag(message, "\\Flagged")),
 		hasAttachments: messages.some((message) =>
 			(message.attachments ?? []).some((attachment) => !attachment.isInline),

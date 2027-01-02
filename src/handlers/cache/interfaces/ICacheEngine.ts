@@ -4,7 +4,7 @@
  * Provides a standardized contract for all pluggable storage engines
  * (In-Memory Process Cache, Redis, and RocksDB).
  */
-export interface CacheEntryMetadata<T = any> {
+export interface CacheEntryMetadata<T = unknown> {
 	value: T;
 	expiresAt: number;
 	createdAt: number;
@@ -18,19 +18,23 @@ export interface ICacheEngine {
 	 * Retrieve a cached item.
 	 * Returns undefined if key is missing or expired.
 	 */
-	get<T = any>(key: string): Promise<T | undefined>;
+	get<T = unknown>(key: string): Promise<T | undefined>;
 
 	/**
 	 * Store a value with an optional TTL in seconds.
 	 */
-	set<T = any>(key: string, value: T, ttlSeconds?: number): Promise<void>;
+	set<T = unknown>(key: string, value: T, ttlSeconds?: number): Promise<void>;
 
 	/**
 	 * Store a value only when the key is absent (or expired), atomically.
 	 * Returns true when this call stored it. Used to claim one-time work,
 	 * such as sending a single vacation reply per sender.
 	 */
-	setIfAbsent<T = any>(key: string, value: T, ttlSeconds?: number): Promise<boolean>;
+	setIfAbsent<T = unknown>(
+		key: string,
+		value: T,
+		ttlSeconds?: number,
+	): Promise<boolean>;
 
 	/**
 	 * Check if a key exists and has not expired.

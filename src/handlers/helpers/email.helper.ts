@@ -28,11 +28,39 @@ export function parseEmailAddress(fromRaw?: string): {
 	return { name: fromRaw, address: fromRaw };
 }
 
+/** The fields of a DB mailbox row or a raw IMAP listing that the schema reads. */
+interface MailboxSource {
+	id?: number | string | null;
+	name?: string | null;
+	path?: string | null;
+	delimiter?: string | null;
+	specialUse?: string | null;
+	special_use?: string | null;
+	listed?: boolean | null;
+	subscribed?: boolean | null;
+	uidValidity?: number | string | bigint | null;
+	uid_validity?: number | string | bigint | null;
+	uidNext?: number | string | null;
+	uid_next?: number | string | null;
+	highestModseq?: number | string | bigint | null;
+	highest_modseq?: number | string | bigint | null;
+	unreadCount?: number | string | null;
+	unseen_count?: number | string | null;
+	totalCount?: number | string | null;
+	total_count?: number | string | null;
+	updated_at?: Date | string | number | null;
+	lastSyncedAt?: Date | string | number | null;
+}
+
 /**
  * Maps a mailbox (DB row or raw IMAP listing) into the single camelCase
  * folder schema every endpoint sends to the client.
  */
-export function toClientMailbox(box: any, accountId: string, index: number) {
+export function toClientMailbox(
+	box: MailboxSource,
+	accountId: string,
+	index: number,
+) {
 	const name: string = box.name || box.path || `folder-${index}`;
 	const path: string = box.path || name;
 	const specialUse = box.specialUse ?? box.special_use ?? null;
@@ -70,10 +98,10 @@ export function toClientMailbox(box: any, accountId: string, index: number) {
 }
 
 export function enrichMailboxList(
-	mailboxes: any[] | null | undefined,
+	mailboxes: MailboxSource[] | null | undefined,
 	accountId: string,
 ) {
-	return (mailboxes || []).map((box: any, index: number) =>
+	return (mailboxes || []).map((box, index) =>
 		toClientMailbox(box, accountId, index),
 	);
 }
@@ -83,17 +111,31 @@ const PINNED_KEYWORD = "$Pinned";
 /** Keyword AirSend's IMAP server sets on mail that passed DMARC at intake (lowercase, compared so). */
 const DMARC_PASS_KEYWORD = "$dmarcpass";
 
+/** The fields of a fetched (JSON-cleaned) message that the list schema reads. */
+interface RawMessage {
+	uid: number | string;
+	message_id?: string | null;
+	thread_id?: string | number | null;
+	subject?: string | null;
+	from?: string | null;
+	to?: unknown;
+	date?: string | number | Date | null;
+	size?: number | null;
+	flags?: Iterable<string> | null;
+	attachments?: AttachmentInfo[] | null;
+}
+
 /**
  * Enriches raw message metadata from IMAP server into standard frontend schema.
  */
-export function enrichEmailList(
-	emails: any[],
+export function enrichEmailList<M extends RawMessage>(
+	emails: M[],
 	selectedFolder: string,
 	accountId: string,
 	folderId?: string,
 ) {
-	return (emails || []).map((msg: any) => {
-		const flagsArr = Array.isArray(msg.flags)
+	return (emails || []).map((msg) => {
+		const flagsArr: string[] = Array.isArray(msg.flags)
 			? msg.flags
 			: msg.flags
 				? Array.from(msg.flags)
@@ -120,9 +162,7 @@ export function enrichEmailList(
 
 		const attachments: ReturnType<typeof toClientAttachment>[] = (
 			Array.isArray(msg.attachments) ? msg.attachments : []
-		).map((attachment: AttachmentInfo) =>
-			toClientAttachment(attachment, selectedFolder, uid),
-		);
+		).map((attachment) => toClientAttachment(attachment, selectedFolder, uid));
 
 		return {
 			...msg,
@@ -147,7 +187,7 @@ export function enrichEmailList(
 			isPinned: flagsArr.includes(PINNED_KEYWORD),
 			// AirSend's intake verdict (its IMAP server's read-only keyword): DMARC passed on arrival.
 			isVerifiedSender: flagsArr.some(
-				(flag: string) => String(flag).toLowerCase() === DMARC_PASS_KEYWORD,
+				(flag) => String(flag).toLowerCase() === DMARC_PASS_KEYWORD,
 			),
 			isAnswered: flagsArr.includes("\\Answered"),
 			isForwarded:
@@ -176,7 +216,8 @@ export function parseUids(rawUids: unknown): number[] {
 /**
  * Recursively converts BigInt and Set objects so JSON.stringify doesn't throw.
  */
-export function cleanBigIntJson<T = any>(obj: any): T {
+// biome-ignore lint/suspicious/noExplicitAny: returns JSON.parse output; callers rely on the any default to assert its shape
+export function cleanBigIntJson<T = any>(obj: unknown): T {
 	return JSON.parse(
 		JSON.stringify(obj, (_, value) => {
 			if (typeof value === "bigint") return value.toString();

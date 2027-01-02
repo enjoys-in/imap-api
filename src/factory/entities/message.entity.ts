@@ -1,3 +1,4 @@
+import type { AttachmentInfo } from "@/utils/interfaces/imap.interface";
 import {
 	Column,
 	CreateDateColumn,
@@ -8,7 +9,6 @@ import {
 	PrimaryGeneratedColumn,
 	UpdateDateColumn,
 } from "typeorm";
-import type { AttachmentInfo } from "@/utils/interfaces/imap.interface";
 import { MailboxEntity } from "./mailbox.entity";
 
 const numeric = {

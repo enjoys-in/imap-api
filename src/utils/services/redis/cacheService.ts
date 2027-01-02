@@ -32,17 +32,17 @@ class CacheService {
 		await this.cache
 			.connect()
 			.then(() => Logging.dev("Redis Connected Successfully"))
-			.catch((error: any) => Logging.error(`Error : ${error}`));
+			.catch((error: unknown) => Logging.error(`Error : ${error}`));
 	}
 	private connectPubSub() {
 		this.publisher
 			.connect()
 			.then(() => Logging.dev("Redis Publisher Connected Successfully"))
-			.catch((error: any) => Logging.error(`Error : ${error}`));
+			.catch((error: unknown) => Logging.error(`Error : ${error}`));
 		this.subscriber
 			.connect()
 			.then(() => Logging.dev("Redis Subscriber Connected Successfully"))
-			.catch((error: any) => Logging.error(`Error : ${error}`));
+			.catch((error: unknown) => Logging.error(`Error : ${error}`));
 	}
 	/**
 	 * Deletes the cache.
@@ -60,7 +60,11 @@ class CacheService {
 	 * @param {number} expiresIn - The expiration time in seconds. Defaults to 0 (no expiration).
 	 * @return {void}
 	 */
-	public static set(key: string, value: string, expiresIn = 0): any {
+	public static set(
+		key: string,
+		value: string,
+		expiresIn = 0,
+	): ReturnType<RedisClientType["set"]> {
 		let EX = 600;
 		if (expiresIn !== 0) {
 			EX = expiresIn;
@@ -71,9 +75,9 @@ class CacheService {
 	 * Retrieves a value from the cache based on the specified key.
 	 *
 	 * @param {string} key - The key to retrieve the value for.
-	 * @return {any} The value associated with the specified key.
+	 * @return {Promise<string | null>} The value associated with the specified key.
 	 */
-	public static get(key: string): any {
+	public static get(key: string): ReturnType<RedisClientType["get"]> {
 		return CacheService.prototype.cache.get(key);
 	}
 	/**
@@ -103,11 +107,9 @@ class CacheService {
 			subscriber: this.subscriber,
 		};
 	}
-	publishToChannel(channel: string, data: any) {
-		if (typeof data === "object") {
-			data = JSON.stringify(data);
-		}
-		this.publisher.publish(channel, data);
+	publishToChannel(channel: string, data: string | object) {
+		const payload = typeof data === "object" ? JSON.stringify(data) : data;
+		this.publisher.publish(channel, payload);
 	}
 	subscribeToChannel(
 		channel: string,

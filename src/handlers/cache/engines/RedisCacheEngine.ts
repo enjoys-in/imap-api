@@ -1,6 +1,7 @@
 import { __CONFIG__ } from "@/app/config";
 import { Logging } from "@/logs";
 import { type RedisClientType, createClient } from "redis";
+import { errorText } from "../../helpers/error.helper";
 import type { ICacheEngine } from "../interfaces/ICacheEngine";
 
 export interface RedisCacheEngineOptions {
@@ -83,11 +84,11 @@ export class RedisCacheEngine implements ICacheEngine {
 			this.isConnected = true;
 			this.isConnecting = false;
 			return true;
-		} catch (error: any) {
+		} catch (error) {
 			this.isConnected = false;
 			this.isConnecting = false;
 			Logging.dev(
-				`[RedisCacheEngine] Connection attempt failed: ${error?.message || error}`,
+				`[RedisCacheEngine] Connection attempt failed: ${errorText(error)}`,
 			);
 			return false;
 		}
@@ -97,7 +98,7 @@ export class RedisCacheEngine implements ICacheEngine {
 		return `${this.prefix}${key}`;
 	}
 
-	async get<T = any>(key: string): Promise<T | undefined> {
+	async get<T = unknown>(key: string): Promise<T | undefined> {
 		try {
 			if (!this.isConnected && !this.client.isOpen) {
 				const connected = await this.ensureConnected();
@@ -112,15 +113,15 @@ export class RedisCacheEngine implements ICacheEngine {
 			} catch {
 				return raw as unknown as T;
 			}
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[RedisCacheEngine] get("${key}") failed: ${error?.message || error}`,
+				`[RedisCacheEngine] get("${key}") failed: ${errorText(error)}`,
 			);
 			return undefined;
 		}
 	}
 
-	async set<T = any>(
+	async set<T = unknown>(
 		key: string,
 		value: T,
 		ttlSeconds?: number,
@@ -140,14 +141,14 @@ export class RedisCacheEngine implements ICacheEngine {
 			} else {
 				await this.client.set(this.prefixedKey(key), serialized);
 			}
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[RedisCacheEngine] set("${key}") failed: ${error?.message || error}`,
+				`[RedisCacheEngine] set("${key}") failed: ${errorText(error)}`,
 			);
 		}
 	}
 
-	async setIfAbsent<T = any>(
+	async setIfAbsent<T = unknown>(
 		key: string,
 		value: T,
 		ttlSeconds?: number,
@@ -166,9 +167,9 @@ export class RedisCacheEngine implements ICacheEngine {
 				ttl > 0 ? { NX: true, EX: ttl } : { NX: true },
 			);
 			return stored === "OK";
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[RedisCacheEngine] setIfAbsent("${key}") failed: ${error?.message || error}`,
+				`[RedisCacheEngine] setIfAbsent("${key}") failed: ${errorText(error)}`,
 			);
 			return false;
 		}
@@ -231,9 +232,9 @@ export class RedisCacheEngine implements ICacheEngine {
 			}
 
 			return deletedCount;
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[RedisCacheEngine] deletePrefix("${prefix}") failed: ${error?.message || error}`,
+				`[RedisCacheEngine] deletePrefix("${prefix}") failed: ${errorText(error)}`,
 			);
 			return 0;
 		}
@@ -248,10 +249,8 @@ export class RedisCacheEngine implements ICacheEngine {
 
 			// Clear all keys with our prefix safely via deletePrefix
 			await this.deletePrefix("");
-		} catch (error: any) {
-			Logging.dev(
-				`[RedisCacheEngine] clear() failed: ${error?.message || error}`,
-			);
+		} catch (error) {
+			Logging.dev(`[RedisCacheEngine] clear() failed: ${errorText(error)}`);
 		}
 	}
 
@@ -261,10 +260,8 @@ export class RedisCacheEngine implements ICacheEngine {
 				await this.client.quit();
 			}
 			this.isConnected = false;
-		} catch (error: any) {
-			Logging.dev(
-				`[RedisCacheEngine] close() error: ${error?.message || error}`,
-			);
+		} catch (error) {
+			Logging.dev(`[RedisCacheEngine] close() error: ${errorText(error)}`);
 		}
 	}
 }

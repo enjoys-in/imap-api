@@ -2,7 +2,6 @@ import type { Server as HttpServer } from "node:http";
 import { Logging } from "@/logs";
 import { Server, type Socket } from "socket.io";
 
-let io: Server;
 export const InitSocketConnection = () => {
 	Logging.dev("Socket are Initialized");
 	const io = new Server({
@@ -24,6 +23,6 @@ export const InitSocketConnection = () => {
 	return io;
 };
 
-io = InitSocketConnection();
+const io: Server = InitSocketConnection();
 
 export const getSocketIo = () => io;

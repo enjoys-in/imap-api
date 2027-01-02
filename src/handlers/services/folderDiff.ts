@@ -3,7 +3,11 @@ import type { FolderStatus } from "./ImapService";
 
 export type CountedFolder = Pick<
 	MailboxEntity,
-	"total_count" | "unseen_count" | "uid_next" | "uid_validity" | "highest_modseq"
+	| "total_count"
+	| "unseen_count"
+	| "uid_next"
+	| "uid_validity"
+	| "highest_modseq"
 >;
 
 export const folderDiffers = (

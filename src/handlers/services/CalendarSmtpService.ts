@@ -95,16 +95,23 @@ async function callCalendar(
 	try {
 		response = await fetch(url, {
 			method,
-			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"Content-Type": "application/json",
+			},
 			body: JSON.stringify(body),
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 		});
 	} catch {
-		throw new CalendarSmtpError("The calendar server could not be reached.", 502);
+		throw new CalendarSmtpError(
+			"The calendar server could not be reached.",
+			502,
+		);
 	}
 	const answer = (await response.json().catch(() => ({}))) as CalendarAnswer;
 	if (!response.ok || answer.success !== true) {
-		const message = answer.message || `The calendar server answered ${response.status}.`;
+		const message =
+			answer.message || `The calendar server answered ${response.status}.`;
 		throw new CalendarSmtpError(message, response.status >= 500 ? 502 : 422);
 	}
 }
@@ -128,12 +135,21 @@ export class CalendarSmtpService {
 			await callCalendar(path, "PUT", token, settings);
 			return sendSuccess(
 				res,
-				{ host: settings.host, port: settings.port, fromEmail: settings.from_email },
+				{
+					host: settings.host,
+					port: settings.port,
+					fromEmail: settings.from_email,
+				},
 				"The calendar now sends invitations with this account's SMTP server",
 			);
 		} catch (error) {
 			const status = error instanceof CalendarSmtpError ? error.status : 500;
-			return sendError(res, error, "The SMTP server could not be shared with the calendar", status);
+			return sendError(
+				res,
+				error,
+				"The SMTP server could not be shared with the calendar",
+				status,
+			);
 		}
 	}
 }

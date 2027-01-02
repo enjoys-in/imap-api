@@ -1,6 +1,3 @@
-import { DataSource } from "typeorm";
-import { PostgresQueryRunner } from "typeorm/driver/postgres/PostgresQueryRunner";
-import { __CONFIG__ } from ".";
 import {
 	AccountPreferencesEntity,
 	AutomaticReplyEntity,
@@ -14,6 +11,9 @@ import {
 	PushSubscriptionEntity,
 	UserSettingsEntity,
 } from "@/factory/entities";
+import { DataSource } from "typeorm";
+import { PostgresQueryRunner } from "typeorm/driver/postgres/PostgresQueryRunner";
+import { __CONFIG__ } from ".";
 
 // Patch TypeORM PostgresQueryRunner to sequence concurrent queries on the same connection,
 // resolving pg@8.14+ / pg@9 DeprecationWarning: "Calling client.query() when the client is already executing a query"

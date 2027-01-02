@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import session from "express-session";
-export class SessionMiddleware {
+export const SessionMiddleware = {
 	/**
 	 * Validates if the user is an admin by checking the session ID.
 	 *
@@ -8,7 +8,7 @@ export class SessionMiddleware {
 	 * @param {Response} res - The response object.
 	 * @param {NextFunction} next - The next middleware function.
 	 */
-	static async validateAdmin(req: Request, res: Response, next: NextFunction) {
+	async validateAdmin(req: Request, res: Response, next: NextFunction) {
 		try {
 			const sessionId = String(req.headers.sessionid) || null;
 			if (!sessionId || sessionId === "null" || sessionId === "undefined") {
@@ -35,7 +35,7 @@ export class SessionMiddleware {
 					success: false,
 				});
 			}
-			if (!session.hasOwnProperty(sessionId)) {
+			if (!Object.hasOwn(session, sessionId)) {
 				return res.json({
 					message: "Invalid Session",
 					result: null,
@@ -43,8 +43,12 @@ export class SessionMiddleware {
 				});
 			}
 			next();
-		} catch (error: any) {
-			return res.json({ message: error.message, result: null, success: false });
+		} catch (error) {
+			return res.json({
+				message: (error as Error).message,
+				result: null,
+				success: false,
+			});
 		}
-	}
-}
+	},
+};

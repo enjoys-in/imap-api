@@ -1,4 +1,9 @@
-import type { AddressObject, EmailAddress, ParsedMail } from "mailparser";
+import type {
+	AddressObject,
+	Attachment,
+	EmailAddress,
+	ParsedMail,
+} from "mailparser";
 
 const INLINE_IMAGE_MAX_BYTES = 256 * 1024;
 const INLINE_TOTAL_MAX_BYTES = 1024 * 1024;
@@ -18,7 +23,15 @@ const escapeRegExp = (value: string) =>
 const plainTextToHtml = (text: string) =>
 	`<pre style="font-family: inherit; white-space: pre-wrap;">${escapeHtml(text)}</pre>`;
 
-function inlineCidImages(html: string, mailAttachments: any[] | undefined) {
+type InlineSource = Pick<
+	Attachment,
+	"cid" | "contentId" | "contentType" | "content"
+>;
+
+function inlineCidImages(
+	html: string,
+	mailAttachments: InlineSource[] | undefined,
+) {
 	let total = 0;
 	let output = html;
 	for (const attachment of mailAttachments ?? []) {
@@ -68,7 +81,9 @@ function formatMailbox({ name, address }: EmailAddress): string {
 	return `${shown} <${address}>`;
 }
 
-function formatAddresses(value: AddressObject | AddressObject[] | undefined): string {
+function formatAddresses(
+	value: AddressObject | AddressObject[] | undefined,
+): string {
 	const objects = Array.isArray(value) ? value : value ? [value] : [];
 	return objects
 		.flatMap((object) => object.value ?? [])
@@ -94,7 +109,7 @@ export function messageHeaders(
  * or raw fallback strings into clean bodyHtml, bodyText, and attachments list.
  */
 export function normalizeEmailBody<A = unknown>(
-	parsed: any,
+	parsed: ParsedMail | string | null | undefined,
 	attachments: A[] = [],
 ): {
 	bodyHtml: string;

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { __CONFIG__ } from "@/app/config";
 import { Logging } from "@/logs";
+import { errorText } from "../../helpers/error.helper";
 import type {
 	CacheEntryMetadata,
 	ICacheEngine,
@@ -20,7 +21,7 @@ export interface RocksDbEngineOptions {
 	maxKeys?: number;
 }
 
-interface WalRecord<T = any> {
+interface WalRecord<T = unknown> {
 	key: string;
 	value?: T;
 	expiresAt: number;
@@ -48,7 +49,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 	private walBytes = 0;
 
 	// In-memory Memtable for O(1) lookups
-	private readonly memtable = new Map<string, CacheEntryMetadata<any>>();
+	private readonly memtable = new Map<string, CacheEntryMetadata<unknown>>();
 	private walFd: number | null = null;
 	private sweepTimer: NodeJS.Timeout | null = null;
 	private isCompacting = false;
@@ -57,7 +58,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 	constructor(options: RocksDbEngineOptions = {}) {
 		this.dbPath =
 			options.dbPath ||
-			(__CONFIG__.CACHE as any)?.ROCKSDB_PATH ||
+			__CONFIG__.CACHE.ROCKSDB_PATH ||
 			path.resolve(process.cwd(), "data", "rocksdb");
 		this.walFilePath = path.join(this.dbPath, "current.wal");
 		this.sstFilePath = path.join(this.dbPath, "store.sst");
@@ -104,9 +105,9 @@ export class RocksDbCacheEngine implements ICacheEngine {
 			Logging.dev(
 				`[RocksDbCacheEngine] Initialized RocksDB store at: ${this.dbPath} (Keys loaded: ${this.memtable.size})`,
 			);
-		} catch (error: any) {
+		} catch (error) {
 			Logging.error(
-				`[RocksDbCacheEngine] Failed to initialize storage at ${this.dbPath}: ${error?.message || error}`,
+				`[RocksDbCacheEngine] Failed to initialize storage at ${this.dbPath}: ${errorText(error)}`,
 			);
 			this.isInitialized = true;
 		}
@@ -130,9 +131,9 @@ export class RocksDbCacheEngine implements ICacheEngine {
 					this.memtable.set(key, entry);
 				}
 			}
-		} catch (error: any) {
+		} catch (error) {
 			Logging.dev(
-				`[RocksDbCacheEngine] SST snapshot recovery note: ${error?.message}`,
+				`[RocksDbCacheEngine] SST snapshot recovery note: ${errorText(error)}`,
 			);
 		}
 	}
@@ -167,8 +168,8 @@ export class RocksDbCacheEngine implements ICacheEngine {
 					// Skip corrupted line if any
 				}
 			}
-		} catch (error: any) {
-			Logging.dev(`[RocksDbCacheEngine] WAL replay note: ${error?.message}`);
+		} catch (error) {
+			Logging.dev(`[RocksDbCacheEngine] WAL replay note: ${errorText(error)}`);
 		}
 	}
 
@@ -185,8 +186,8 @@ export class RocksDbCacheEngine implements ICacheEngine {
 
 			// Check if compaction should run asynchronously
 			this.checkCompaction();
-		} catch (error: any) {
-			Logging.dev(`[RocksDbCacheEngine] WAL write failed: ${error?.message}`);
+		} catch (error) {
+			Logging.dev(`[RocksDbCacheEngine] WAL write failed: ${errorText(error)}`);
 		}
 	}
 
@@ -240,16 +241,14 @@ export class RocksDbCacheEngine implements ICacheEngine {
 			Logging.dev(
 				`[RocksDbCacheEngine] SSTable compaction completed. Active keys: ${this.memtable.size}`,
 			);
-		} catch (error: any) {
-			Logging.dev(
-				`[RocksDbCacheEngine] Compaction error: ${error?.message || error}`,
-			);
+		} catch (error) {
+			Logging.dev(`[RocksDbCacheEngine] Compaction error: ${errorText(error)}`);
 		} finally {
 			this.isCompacting = false;
 		}
 	}
 
-	async get<T = any>(key: string): Promise<T | undefined> {
+	async get<T = unknown>(key: string): Promise<T | undefined> {
 		const entry = this.memtable.get(key);
 		if (!entry) return undefined;
 
@@ -262,7 +261,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 		return entry.value as T;
 	}
 
-	async set<T = any>(
+	async set<T = unknown>(
 		key: string,
 		value: T,
 		ttlSeconds?: number,
@@ -289,7 +288,7 @@ export class RocksDbCacheEngine implements ICacheEngine {
 		});
 	}
 
-	async setIfAbsent<T = any>(
+	async setIfAbsent<T = unknown>(
 		key: string,
 		value: T,
 		ttlSeconds?: number,
@@ -360,8 +359,8 @@ export class RocksDbCacheEngine implements ICacheEngine {
 			}
 			this.walFd = fs.openSync(this.walFilePath, "a");
 			this.walBytes = 0;
-		} catch (error: any) {
-			Logging.dev(`[RocksDbCacheEngine] clear() error: ${error?.message}`);
+		} catch (error) {
+			Logging.dev(`[RocksDbCacheEngine] clear() error: ${errorText(error)}`);
 		}
 	}
 

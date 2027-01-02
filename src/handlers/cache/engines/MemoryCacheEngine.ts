@@ -15,7 +15,7 @@ export interface MemoryCacheEngineOptions {
  */
 export class MemoryCacheEngine implements ICacheEngine {
 	readonly name = "memory";
-	private readonly entries = new Map<string, CacheEntryMetadata<any>>();
+	private readonly entries = new Map<string, CacheEntryMetadata<unknown>>();
 	private readonly maxSize: number;
 	private readonly defaultTtlMs: number;
 	private sweepTimer: NodeJS.Timeout | null = null;
@@ -36,7 +36,7 @@ export class MemoryCacheEngine implements ICacheEngine {
 		}
 	}
 
-	async get<T = any>(key: string): Promise<T | undefined> {
+	async get<T = unknown>(key: string): Promise<T | undefined> {
 		const entry = this.entries.get(key);
 		if (!entry) return undefined;
 
@@ -49,7 +49,7 @@ export class MemoryCacheEngine implements ICacheEngine {
 		return entry.value as T;
 	}
 
-	async set<T = any>(
+	async set<T = unknown>(
 		key: string,
 		value: T,
 		ttlSeconds?: number,
@@ -69,7 +69,7 @@ export class MemoryCacheEngine implements ICacheEngine {
 		});
 	}
 
-	async setIfAbsent<T = any>(
+	async setIfAbsent<T = unknown>(
 		key: string,
 		value: T,
 		ttlSeconds?: number,

@@ -31,12 +31,13 @@ export class CommandExecutor {
 			};
 			this.pushHistory(result);
 			return result;
-		} catch (err: any) {
+		} catch (err) {
+			const message = (err as { message?: string } | null | undefined)?.message;
 			const result: CommandResult<T> = {
 				command: command.name,
 				success: false,
 				data: null,
-				error: err?.message ?? String(err),
+				error: message ?? String(err),
 				executedAt: new Date(),
 				durationMs: Date.now() - start,
 			};

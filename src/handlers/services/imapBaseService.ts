@@ -1,8 +1,8 @@
-import { createTransport } from "nodemailer";
 import { ImapFlow } from "imapflow";
+import { createTransport } from "nodemailer";
 import { ImapFactory } from "../factory/ImapFactory";
 import { formatImapError } from "../helpers/error.helper";
-import { ImapService } from "./ImapService";
+import { ImapService, type SyncedFolder } from "./ImapService";
 import { mailboxStorageService } from "./MailboxStorageService";
 
 import { __CONFIG__ } from "@/app/config";
@@ -12,12 +12,28 @@ import { Logging } from "@/logs";
 import type { MailOAuthProviderConfig } from "@/mail-oauth/providers";
 import { getFreshAccessToken } from "@/mail-oauth/tokens";
 import {
+	decryptSecret,
 	encryptSecret,
 	isEncryptedSecretV2,
 	isLegacyEncryptedSecret,
-	decryptSecret,
 } from "@/utils/helpers/security";
 import type { ImapRequestBody } from "@/utils/interfaces/imap.interface";
+
+/** The stored connection fields configDTO turns into an IMAP/SMTP config. */
+type ConnectionConfigSource = Pick<
+	ImapUsersEmailConnectionEntity,
+	| "imap_host"
+	| "imap_port"
+	| "imap_secure"
+	| "imap_username"
+	| "imap_password"
+	| "smtp_host"
+	| "smtp_port"
+	| "smtp_secure"
+	| "smtp_username"
+	| "smtp_password"
+> &
+	Partial<Pick<ImapUsersEmailConnectionEntity, "id" | "auth_type">>;
 import { AppEvents } from "@/utils/services/Events";
 import { Raw } from "typeorm";
 
@@ -54,7 +70,10 @@ class ImapBaseService {
 
 	/** True for accounts that sign in with Google/Microsoft instead of a password. */
 	isOAuthAccount(
-		account: Pick<ImapUsersEmailConnectionEntity, "auth_type"> | null | undefined,
+		account:
+			| Pick<ImapUsersEmailConnectionEntity, "auth_type">
+			| null
+			| undefined,
 	): boolean {
 		return account?.auth_type === "oauth2";
 	}
@@ -104,7 +123,7 @@ class ImapBaseService {
 		}
 	}
 
-	configDTO(config: any) {
+	configDTO(config: ConnectionConfigSource) {
 		const oauth = config?.auth_type === "oauth2" && config?.id;
 		return {
 			...(oauth
@@ -157,8 +176,8 @@ class ImapBaseService {
 			}
 
 			return data;
-		} catch (error: any) {
-			throw new Error(error);
+		} catch (error) {
+			throw new Error(String(error));
 		}
 	}
 
@@ -169,7 +188,7 @@ class ImapBaseService {
 	) {
 		let imap_configured = false;
 		let smtp_configured = false;
-		let data: any[] | null = null;
+		let data: SyncedFolder[] | null = null;
 		try {
 			const imap = ImapFactory.getOrCreate(config.imap_username, config, mid);
 
@@ -202,7 +221,7 @@ class ImapBaseService {
 				smtp_configured,
 				data,
 			};
-		} catch (error: any) {
+		} catch (error) {
 			const stage = imap_configured
 				? "SMTP verification failed"
 				: "IMAP setup failed";
@@ -349,7 +368,10 @@ class ImapBaseService {
 		).join(" OR ");
 		const rows: Record<string, unknown>[] = await imapUser
 			.createQueryBuilder("c")
-			.select(["c.id AS id", ...SECRET_COLUMNS.map((column) => `c.${column} AS ${column}`)])
+			.select([
+				"c.id AS id",
+				...SECRET_COLUMNS.map((column) => `c.${column} AS ${column}`),
+			])
 			.where(legacyCondition)
 			.getRawMany();
 
@@ -368,7 +390,11 @@ class ImapBaseService {
 						guard.push(`${column} = :old_${column}`);
 						params[`old_${column}`] = stored;
 					}
-				} else if (typeof stored === "string" && stored && !isEncryptedSecretV2(stored)) {
+				} else if (
+					typeof stored === "string" &&
+					stored &&
+					!isEncryptedSecretV2(stored)
+				) {
 					// Plain text left by older code: encrypt it too.
 					changes[column] = encryptSecret(stored);
 					guard.push(`${column} = :old_${column}`);
@@ -397,11 +423,15 @@ AppEvents.on("start", () => {
 		.reencryptLegacySecrets()
 		.then((count) => {
 			if (count > 0) {
-				Logging.dev(`Re-encrypted stored secrets of ${count} account(s) with AES-256-GCM`);
+				Logging.dev(
+					`Re-encrypted stored secrets of ${count} account(s) with AES-256-GCM`,
+				);
 			}
 		})
 		.catch((error) => {
-			Logging.dev(`Re-encrypting stored secrets failed: ${error?.message ?? error}`);
+			Logging.dev(
+				`Re-encrypting stored secrets failed: ${error?.message ?? error}`,
+			);
 		});
 });
 

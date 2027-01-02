@@ -84,11 +84,16 @@ export async function requestTokens(
 		}),
 		signal: AbortSignal.timeout(15_000),
 	});
-	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+	const body = (await response.json().catch(() => ({}))) as Record<
+		string,
+		unknown
+	>;
 	if (!response.ok || typeof body.access_token !== "string") {
 		const reason =
 			typeof body.error === "string" ? body.error : `HTTP ${response.status}`;
-		const error = new Error(`${provider.label} token request failed: ${reason}`);
+		const error = new Error(
+			`${provider.label} token request failed: ${reason}`,
+		);
 		(error as Error & { code?: string }).code = String(body.error ?? "");
 		throw error;
 	}
@@ -100,7 +105,9 @@ export async function requestTokens(
  * over TLS. OpenID Connect allows skipping the signature check in that case
  * (Core 3.1.3.7); the token is never accepted from the browser.
  */
-export function idTokenClaims(idToken: string | undefined): Record<string, unknown> {
+export function idTokenClaims(
+	idToken: string | undefined,
+): Record<string, unknown> {
 	if (!idToken) return {};
 	const payload = idToken.split(".")[1];
 	if (!payload) return {};

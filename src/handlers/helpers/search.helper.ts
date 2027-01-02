@@ -42,8 +42,11 @@ export function parseSearchQueryString(rawQuery: string): ParsedSearchQuery {
 	const terms: string[] = [];
 	let remaining = query;
 
-	let match: RegExpExecArray | null;
-	while ((match = operatorRegex.exec(query)) !== null) {
+	for (
+		let match = operatorRegex.exec(query);
+		match !== null;
+		match = operatorRegex.exec(query)
+	) {
 		const key = match[1].toLowerCase();
 		const val = match[2] !== undefined ? match[2] : match[3];
 

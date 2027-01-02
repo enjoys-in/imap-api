@@ -31,7 +31,8 @@ function cleanTabs(value: unknown): InboxTabSettings["customTabs"] {
 	const ids = new Set<string>();
 	return value.map((tab: unknown) => {
 		const id = isRecord(tab) ? tab.id : undefined;
-		const label = isRecord(tab) && typeof tab.label === "string" ? tab.label.trim() : "";
+		const label =
+			isRecord(tab) && typeof tab.label === "string" ? tab.label.trim() : "";
 		if (typeof id !== "string" || !CUSTOM_TAB_ID.test(id) || ids.has(id)) {
 			throw new Error("Each custom tab needs a unique id");
 		}

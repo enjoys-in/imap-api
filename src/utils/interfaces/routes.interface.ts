@@ -12,15 +12,15 @@ export interface RoutesTypes {
 	routeName: string;
 	method: RoutingMethods;
 	path: string;
-	handler: (req: Request, res: Response) => any;
+	handler: (req: Request, res: Response) => unknown;
 	middleware?: [];
 }
 export interface RoutesTypes {
 	parseRequest?: true;
-	parseHandler?: (req: Request, res: Response) => any;
+	parseHandler?: (req: Request, res: Response) => unknown;
 }
 export interface RoutesTypes {
-	onRequest?: (req: Request, res: Response) => any;
-	beforeRequest?: (req: Request, res: Response) => any;
-	afterResponse?: (req: Request, res: Response) => any;
+	onRequest?: (req: Request, res: Response) => unknown;
+	beforeRequest?: (req: Request, res: Response) => unknown;
+	afterResponse?: (req: Request, res: Response) => unknown;
 }

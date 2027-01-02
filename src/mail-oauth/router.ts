@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { __CONFIG__ } from "@/app/config";
+import { activeAccounts } from "@/handlers/services/activeAccounts";
 import imapBaseService from "@/handlers/services/imapBaseService";
 import { Logging } from "@/logs";
 import { publicBaseUrl } from "@/mcp/oauth/config";
@@ -17,7 +18,6 @@ import {
 	requestTokens,
 } from "./providers";
 import { tokenColumns } from "./tokens";
-import { activeAccounts } from "@/handlers/services/activeAccounts";
 
 /**
  * Sign-in with Google or Microsoft for mailboxes that refuse passwords.
@@ -63,7 +63,13 @@ function allowedRedirect(requested: unknown): string | null {
 	} catch {
 		return null;
 	}
-	if (target.protocol !== "https:" && !(target.protocol === "http:" && ["localhost", "127.0.0.1"].includes(target.hostname))) {
+	if (
+		target.protocol !== "https:" &&
+		!(
+			target.protocol === "http:" &&
+			["localhost", "127.0.0.1"].includes(target.hostname)
+		)
+	) {
 		return null;
 	}
 	const origins = new Set<string>();
@@ -95,11 +101,19 @@ function readPending(req: Request): PendingSignIn | null {
 }
 
 function plainError(res: Response, status: number, message: string) {
-	res.status(status).type("text/plain").set("Cache-Control", "no-store").send(message);
+	res
+		.status(status)
+		.type("text/plain")
+		.set("Cache-Control", "no-store")
+		.send(message);
 }
 
 /** Back to the app with the outcome in the fragment, which never reaches a server log. */
-function finish(res: Response, redirect: string, values: Record<string, string>) {
+function finish(
+	res: Response,
+	redirect: string,
+	values: Record<string, string>,
+) {
 	res.set("Cache-Control", "no-store");
 	res.redirect(302, `${redirect}#${new URLSearchParams(values).toString()}`);
 }
@@ -148,7 +162,11 @@ router.get("/oauth/mail/providers", (_req: Request, res: Response) => {
 router.get("/oauth/mail/:provider/start", (req: Request, res: Response) => {
 	const provider = mailOAuthProvider(req.params.provider);
 	if (!provider) {
-		return plainError(res, 404, `Sign-in with "${req.params.provider}" is not available on this server.`);
+		return plainError(
+			res,
+			404,
+			`Sign-in with "${req.params.provider}" is not available on this server.`,
+		);
 	}
 	const redirect = allowedRedirect(req.query.redirect);
 	if (!redirect) {
@@ -187,110 +205,148 @@ router.get("/oauth/mail/:provider/start", (req: Request, res: Response) => {
 		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
 		code_challenge_method: "S256",
 		...provider.authorizeParams,
-		...(typeof req.query.login_hint === "string" ? { login_hint: req.query.login_hint } : {}),
+		...(typeof req.query.login_hint === "string"
+			? { login_hint: req.query.login_hint }
+			: {}),
 	}).toString();
 	res.set("Cache-Control", "no-store");
 	return res.redirect(302, url.toString());
 });
 
-router.get("/oauth/mail/:provider/callback", async (req: Request, res: Response) => {
-	const provider = mailOAuthProvider(req.params.provider);
-	if (!provider) {
-		return plainError(res, 404, `Sign-in with "${req.params.provider}" is not available on this server.`);
-	}
-	const pending = readPending(req);
-	res.clearCookie(STATE_COOKIE, { path: "/oauth/mail" });
-	const state = typeof req.query.state === "string" ? req.query.state : "";
-	if (!pending || pending.provider !== provider.id || !state || !sameText(pending.state, state)) {
-		return plainError(res, 400, "This sign-in link expired or was opened in another browser. Start again.");
-	}
-	const fail = (message: string) => finish(res, pending.redirect, { error: message });
-
-	if (typeof req.query.error === "string") {
-		return fail(req.query.error === "access_denied" ? "Sign-in was cancelled" : `Sign-in failed: ${req.query.error}`);
-	}
-	const code = typeof req.query.code === "string" ? req.query.code : "";
-	if (!code) return fail("Sign-in failed: no authorization code");
-
-	try {
-		const tokens = await requestTokens(provider, {
-			grant_type: "authorization_code",
-			code,
-			redirect_uri: callbackUrl(req, provider.id),
-			code_verifier: pending.verifier,
-		});
-		const claims = idTokenClaims(tokens.id_token);
-		const email = String(claims.email ?? claims.preferred_username ?? "").trim();
-		if (!email || !email.includes("@")) {
-			return fail(`${provider.label} did not share the account's email address`);
-		}
-		if (provider.id === "google" && claims.email_verified !== true) {
-			return fail("This Google account's email address is not verified");
-		}
-		if (!tokens.refresh_token) {
-			return fail(`${provider.label} did not grant offline access; remove the app from your account and try again`);
-		}
-		// The ID token names the user; only a real mailbox login proves this
-		// token opens *that* mailbox (and not just any account's).
-		if (!(await canOpenMailbox(provider, email, tokens.access_token))) {
-			return fail(`${provider.label} signed you in, but IMAP access to ${email} was refused. Check that IMAP is enabled for the mailbox.`);
-		}
-
-		const existing = await imapBaseService.findAccountByLogin(email);
-		if (existing && existing.imap_host.toLowerCase() !== provider.imap.host) {
-			return fail(`${email} is already connected through ${existing.imap_host}. Remove that connection first.`);
-		}
-
-		const displayName = typeof claims.name === "string" ? claims.name : undefined;
-		const account = await imapBaseService.saveOAuthAccount({
-			existing,
-			email,
-			displayName,
-			provider,
-			tokens: tokenColumns(tokens),
-		});
-
-		await activeAccounts.markActive(account.id);
-
-		// Warm the folder list, as password login does; sign-in still succeeds without it.
-		try {
-			await imapBaseService.loginUser(
-				imapBaseService.configDTO(account) as ImapRequestBody,
-				account.id,
+router.get(
+	"/oauth/mail/:provider/callback",
+	async (req: Request, res: Response) => {
+		const provider = mailOAuthProvider(req.params.provider);
+		if (!provider) {
+			return plainError(
+				res,
+				404,
+				`Sign-in with "${req.params.provider}" is not available on this server.`,
 			);
-		} catch (syncError: any) {
-			Logging.dev(`[mail-oauth] first sync for ${email} failed: ${syncError?.message}`);
 		}
+		const pending = readPending(req);
+		res.clearCookie(STATE_COOKIE, { path: "/oauth/mail" });
+		const state = typeof req.query.state === "string" ? req.query.state : "";
+		if (
+			!pending ||
+			pending.provider !== provider.id ||
+			!state ||
+			!sameText(pending.state, state)
+		) {
+			return plainError(
+				res,
+				400,
+				"This sign-in link expired or was opened in another browser. Start again.",
+			);
+		}
+		const fail = (message: string) =>
+			finish(res, pending.redirect, { error: message });
 
-		const domain = MiscellaneousHelper.getOnlyDomainFromEmail(email);
-		const token = utils.signJWT(
-			{
-				display_name: account.display_name,
-				mid: account.id,
+		if (typeof req.query.error === "string") {
+			return fail(
+				req.query.error === "access_denied"
+					? "Sign-in was cancelled"
+					: `Sign-in failed: ${req.query.error}`,
+			);
+		}
+		const code = typeof req.query.code === "string" ? req.query.code : "";
+		if (!code) return fail("Sign-in failed: no authorization code");
+
+		try {
+			const tokens = await requestTokens(provider, {
+				grant_type: "authorization_code",
+				code,
+				redirect_uri: callbackUrl(req, provider.id),
+				code_verifier: pending.verifier,
+			});
+			const claims = idTokenClaims(tokens.id_token);
+			const email = String(
+				claims.email ?? claims.preferred_username ?? "",
+			).trim();
+			if (!email || !email.includes("@")) {
+				return fail(
+					`${provider.label} did not share the account's email address`,
+				);
+			}
+			if (provider.id === "google" && claims.email_verified !== true) {
+				return fail("This Google account's email address is not verified");
+			}
+			if (!tokens.refresh_token) {
+				return fail(
+					`${provider.label} did not grant offline access; remove the app from your account and try again`,
+				);
+			}
+			// The ID token names the user; only a real mailbox login proves this
+			// token opens *that* mailbox (and not just any account's).
+			if (!(await canOpenMailbox(provider, email, tokens.access_token))) {
+				return fail(
+					`${provider.label} signed you in, but IMAP access to ${email} was refused. Check that IMAP is enabled for the mailbox.`,
+				);
+			}
+
+			const existing = await imapBaseService.findAccountByLogin(email);
+			if (existing && existing.imap_host.toLowerCase() !== provider.imap.host) {
+				return fail(
+					`${email} is already connected through ${existing.imap_host}. Remove that connection first.`,
+				);
+			}
+
+			const displayName =
+				typeof claims.name === "string" ? claims.name : undefined;
+			const account = await imapBaseService.saveOAuthAccount({
+				existing,
+				email,
+				displayName,
+				provider,
+				tokens: tokenColumns(tokens),
+			});
+
+			await activeAccounts.markActive(account.id);
+
+			// Warm the folder list, as password login does; sign-in still succeeds without it.
+			try {
+				await imapBaseService.loginUser(
+					imapBaseService.configDTO(account) as ImapRequestBody,
+					account.id,
+				);
+			} catch (syncError) {
+				Logging.dev(
+					`[mail-oauth] first sync for ${email} failed: ${(syncError as Error | null)?.message}`,
+				);
+			}
+
+			const domain = MiscellaneousHelper.getOnlyDomainFromEmail(email);
+			const token = utils.signJWT(
+				{
+					display_name: account.display_name,
+					mid: account.id,
+					email: account.imap_username,
+					domain_name: domain,
+					role: AppRoles.USER,
+				},
+				`${account.id}`,
+				"60d",
+			);
+			res.cookie("access_token", token, {
+				httpOnly: true,
+				secure: __CONFIG__.APP.APP_ENV === "PROD",
+				sameSite: __CONFIG__.APP.APP_ENV === "PROD" ? "none" : "strict",
+				maxAge: LOGIN_TTL_MS,
+				expires: new Date(Date.now() + LOGIN_TTL_MS),
+			});
+			return finish(res, pending.redirect, {
+				token,
+				mid: String(account.id),
 				email: account.imap_username,
-				domain_name: domain,
-				role: AppRoles.USER,
-			},
-			`${account.id}`,
-			"60d",
-		);
-		res.cookie("access_token", token, {
-			httpOnly: true,
-			secure: __CONFIG__.APP.APP_ENV === "PROD",
-			sameSite: __CONFIG__.APP.APP_ENV === "PROD" ? "none" : "strict",
-			maxAge: LOGIN_TTL_MS,
-			expires: new Date(Date.now() + LOGIN_TTL_MS),
-		});
-		return finish(res, pending.redirect, {
-			token,
-			mid: String(account.id),
-			email: account.imap_username,
-			provider: provider.id,
-		});
-	} catch (error: any) {
-		Logging.dev(`[mail-oauth] ${provider.id} callback failed: ${error?.message}`);
-		return fail(`Sign-in with ${provider.label} failed. Try again.`);
-	}
-});
+				provider: provider.id,
+			});
+		} catch (error) {
+			Logging.dev(
+				`[mail-oauth] ${provider.id} callback failed: ${(error as Error | null)?.message}`,
+			);
+			return fail(`Sign-in with ${provider.label} failed. Try again.`);
+		}
+	},
+);
 
 export default router;

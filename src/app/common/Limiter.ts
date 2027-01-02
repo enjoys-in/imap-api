@@ -13,10 +13,10 @@ import {
 } from "express-rate-limit";
 import { RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
 
-const tokenBucket: any = [];
+const tokenBucket: number[] = [];
 
 function ThrottleException(
-	message: Record<string, any> = {
+	message: Record<string, unknown> = {
 		path: "/",
 		info: "Request Throttled",
 		solution:
@@ -42,11 +42,11 @@ export class Limiter {
 	 */
 	static useLimiter(limit: number | "noLimit", timeout = 0) {
 		if (limit === "noLimit") return;
-		if (timeout === 0) timeout = 1;
+		const windowMinutes = timeout === 0 ? 1 : timeout;
 		Logging.dev("Rate Limiting is Enabled");
 		Limiter.AllLimiters.push("Default Limiter");
 		return rateLimit({
-			windowMs: timeout * 60 * 1000, // 15 minutes
+			windowMs: windowMinutes * 60 * 1000, // 15 minutes
 			max: limit, // Limit each IP to 100 requests per `window` (here, per 15 minutes)
 			standardHeaders: "draft-7", // draft-6: RateLimit-* headers; draft-7: combined RateLimit header
 			legacyHeaders: false, // X-RateLimit-* headers
@@ -93,7 +93,7 @@ export class Limiter {
 		});
 		return (req: Request, res: Response, next: NextFunction) =>
 			rateLimit
-				.consume(req.ip!, 1)
+				.consume(req.ip ?? "unknown", 1)
 				.then(() => next())
 				.catch((rateLimiterRes) => {
 					if (rateLimiterRes instanceof RateLimiterRes) {
@@ -132,10 +132,10 @@ export class Limiter {
 	 * @return {void} No return value.
 	 */
 	tokenBucketMiddleware() {
-		return (req: Request, res: Response, next: any) => {
+		return (req: Request, res: Response, next: NextFunction) => {
 			if (tokenBucket.length > 0) {
 				const token = tokenBucket.shift();
-				res.set("X-RateLimit-Remaining", tokenBucket.length);
+				res.set("X-RateLimit-Remaining", String(tokenBucket.length));
 				next();
 			} else {
 				return res

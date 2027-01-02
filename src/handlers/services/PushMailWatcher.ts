@@ -33,6 +33,7 @@ export interface WatchRun {
 }
 
 const clip = (value: string): string => {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters from push notification text on purpose
 	const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
 	return clean.length > MAX_TEXT ? `${clean.slice(0, MAX_TEXT - 1)}…` : clean;
 };
@@ -62,7 +63,9 @@ export function buildPayloads(
 	if (messages.length <= MAX_INDIVIDUAL) {
 		return messages.map((message) => ({
 			title: includePreview ? senderLabel(message.from) : "New message",
-			body: includePreview ? subjectLabel(message.subject) : "You have new email",
+			body: includePreview
+				? subjectLabel(message.subject)
+				: "You have new email",
 			tag: `airsend-${connectionId}-${message.uid}`,
 			data: { url: "/", folder: INBOX, uid: message.uid },
 		}));
@@ -199,7 +202,11 @@ export class PushMailWatcher {
 			return 0;
 		}
 
-		const delta = await messageSyncService.syncMailbox(imap, connectionId, INBOX);
+		const delta = await messageSyncService.syncMailbox(
+			imap,
+			connectionId,
+			INBOX,
+		);
 		await announceSync(
 			{
 				imap,
@@ -221,7 +228,8 @@ export class PushMailWatcher {
 		email: string,
 		arrivals: Arrival[],
 	): Promise<number> {
-		const subscriptions = await pushSubscriptionService.forConnection(connectionId);
+		const subscriptions =
+			await pushSubscriptionService.forConnection(connectionId);
 		const delivered: number[] = [];
 		let sent = 0;
 

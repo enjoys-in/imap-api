@@ -18,7 +18,7 @@ export interface TtlCacheOptions {
  * LRU-style size bounding, and unreferenced sweep timers
  * to prevent memory leaks in long-running Node.js processes.
  */
-export class TtlCache<V = any> {
+export class TtlCache<V = unknown> {
 	private readonly entries = new Map<string, CacheEntry<V>>();
 	private readonly maxSize: number;
 	private readonly defaultTtlMs: number;

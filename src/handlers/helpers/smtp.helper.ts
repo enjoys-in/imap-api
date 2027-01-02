@@ -23,7 +23,9 @@ export type SmtpAccount = Pick<
 async function accessTokenFor(account: SmtpAccount): Promise<string> {
 	if (account.getAccessToken) return account.getAccessToken();
 	if (account.id) return getFreshAccessToken(account.id);
-	throw new Error(`No access token source for ${account.imap_username}; sign in again`);
+	throw new Error(
+		`No access token source for ${account.imap_username}; sign in again`,
+	);
 }
 
 /**
@@ -51,7 +53,11 @@ export async function createSmtpTransport(account: SmtpAccount) {
 			...base,
 			// Microsoft's 587 must upgrade with STARTTLS before the token is sent.
 			requireTLS: !secure,
-			auth: { type: "OAuth2", user, accessToken: await accessTokenFor(account) },
+			auth: {
+				type: "OAuth2",
+				user,
+				accessToken: await accessTokenFor(account),
+			},
 		});
 	}
 

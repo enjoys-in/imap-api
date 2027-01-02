@@ -65,9 +65,9 @@ export class Modifiers {
 	 */
 	private mount() {
 		this.app.on("mount", (parent) => console.log("Application Mounted"));
-		this._events.forEach((event) =>
-			this.app.on(event, () => console.log(event)),
-		);
+		for (const event of this._events) {
+			this.app.on(event, () => console.log(event));
+		}
 	}
 	private modifiedCustomFunction() {
 		this.app.enableHooks = () => AppLifecycleManager.setAppLifecycleManager();

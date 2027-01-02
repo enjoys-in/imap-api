@@ -1,14 +1,14 @@
 import type { NextFunction, Request, Response } from "express";
-import { validationResult } from "express-validator";
+import { type ContextRunner, validationResult } from "express-validator";
 
-export class Validator {
+export const Validator = {
 	/**
 	 * Executes validations for the given request using an array of validation objects.
 	 *
-	 * @param {any[]} validations - Array of validation objects.
+	 * @param {ContextRunner[]} validations - Array of validation objects.
 	 * @return {Promise<void>} Promise that resolves if validations pass, otherwise returns a JSON error response.
 	 */
-	static forFeature(validations: any[]) {
+	forFeature(validations: ContextRunner[]) {
 		return async (req: Request, res: Response, next: NextFunction) => {
 			for (const validation of validations) {
 				await validation.run(req);
@@ -27,5 +27,5 @@ export class Validator {
 				.json({ message: "Validation Error", result: err, success: false });
 			return;
 		};
-	}
-}
+	},
+};

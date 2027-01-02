@@ -1,5 +1,6 @@
 import { Logging } from "@/logs";
 import type { Request, Response } from "express";
+import type { ListResponse } from "imapflow";
 import { imapCache } from "../cache/ImapCacheService";
 import { cleanBigIntJson, enrichMailboxList } from "../helpers/email.helper";
 import { formatImapError } from "../helpers/error.helper";
@@ -33,7 +34,8 @@ export class ImapMailboxService {
 	async loadMailboxes(req: Request, res: Response) {
 		try {
 			const userEmail = req.user?.email as string;
-			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const userMid =
+				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			if (!userMid) {
 				throw new Error("Login required");
 			}
@@ -96,7 +98,8 @@ export class ImapMailboxService {
 	async mailboxTree(req: Request, res: Response) {
 		try {
 			const userEmail = req.user?.email as string;
-			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const userMid =
+				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			const imapService = await getAuthenticatedImapService(userEmail, userMid);
 			const tree = await imapService.listMailboxTree();
 			const cleanObject = cleanBigIntJson(tree);
@@ -114,7 +117,8 @@ export class ImapMailboxService {
 	async syncOnlySingleFolder(req: Request, res: Response) {
 		try {
 			const userEmail = req.user?.email as string;
-			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const userMid =
+				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			const imapService = await getAuthenticatedImapService(userEmail, userMid);
 			const folder = (req.query?.folder as string) || "INBOX";
 			const decodedFolder = decodeURIComponent(folder);
@@ -152,7 +156,7 @@ export class ImapMailboxService {
 		imapService: Awaited<ReturnType<typeof getAuthenticatedImapService>>,
 		userEmail: string,
 		connectionId: number,
-		folders: any[],
+		folders: ListResponse[],
 		deep = false,
 	) {
 		const messages: Record<string, unknown> = {};
@@ -217,7 +221,8 @@ export class ImapMailboxService {
 	async syncCompleteMailbox(req: Request, res: Response) {
 		const userEmail = req.user?.email as string;
 		try {
-			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const userMid =
+				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			if (!userMid) {
 				throw new Error("Login required");
 			}
@@ -233,8 +238,10 @@ export class ImapMailboxService {
 					connectionId,
 					"INBOX",
 				);
-			} catch (err: any) {
-				Logging.dev(`Quota sync skipped: ${err?.message}`);
+			} catch (err) {
+				Logging.dev(
+					`Quota sync skipped: ${err instanceof Error ? err.message : undefined}`,
+				);
 			}
 
 			// ?deep=true (the manual refresh button) re-reads every stored
@@ -278,7 +285,8 @@ export class ImapMailboxService {
 	async handleMailboxOperations(req: Request, res: Response) {
 		try {
 			const userEmail = req.user?.email as string;
-			const userMid = req.user?.uid || (req.user as any)?.mid;
+			const userMid =
+				req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 			const imapService = await getAuthenticatedImapService(userEmail, userMid);
 
 			// The folder list is served from the database first, so a structural
@@ -316,12 +324,10 @@ export class ImapMailboxService {
 				const delimiter =
 					rows.find((entry) => entry.path === path)?.delimiter || "/";
 				const cut = path.lastIndexOf(delimiter);
-				return cut < 0
-					? name
-					: `${path.slice(0, cut)}${delimiter}${name}`;
+				return cut < 0 ? name : `${path.slice(0, cut)}${delimiter}${name}`;
 			};
 
-			let result: any = null;
+			let result: unknown = null;
 
 			switch (type) {
 				case "create":

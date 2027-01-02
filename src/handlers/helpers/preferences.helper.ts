@@ -38,10 +38,13 @@ export function isPreferenceObject(value: unknown): value is PreferenceObject {
 }
 
 function assertStorable(value: unknown, path: string, depth: number): void {
-	if (depth > MAX_DEPTH) throw new InvalidPreferencesError(`"${path}" is nested too deeply`);
+	if (depth > MAX_DEPTH)
+		throw new InvalidPreferencesError(`"${path}" is nested too deeply`);
 	if (typeof value === "string") {
 		if (value.includes("\u0000")) {
-			throw new InvalidPreferencesError(`"${path}" contains a character that cannot be stored`);
+			throw new InvalidPreferencesError(
+				`"${path}" contains a character that cannot be stored`,
+			);
 		}
 		return;
 	}
@@ -56,7 +59,9 @@ function assertStorable(value: unknown, path: string, depth: number): void {
 	if (isPreferenceObject(value)) {
 		for (const [key, entry] of Object.entries(value)) {
 			if (FORBIDDEN_KEYS.has(key) || key.includes("\u0000")) {
-				throw new InvalidPreferencesError(`"${path}" has a key that is not allowed`);
+				throw new InvalidPreferencesError(
+					`"${path}" has a key that is not allowed`,
+				);
 			}
 			assertStorable(entry, `${path}.${key}`, depth + 1);
 		}
@@ -71,7 +76,9 @@ export function readPreferencePatch(input: unknown): PreferenceObject {
 	}
 	for (const [section, value] of Object.entries(input)) {
 		if (!PREFERENCE_SECTIONS.has(section)) {
-			throw new InvalidPreferencesError(`Unknown settings section "${section.slice(0, 40)}"`);
+			throw new InvalidPreferencesError(
+				`Unknown settings section "${section.slice(0, 40)}"`,
+			);
 		}
 		if (value !== null && !isPreferenceObject(value)) {
 			throw new InvalidPreferencesError(`"${section}" must be an object`);

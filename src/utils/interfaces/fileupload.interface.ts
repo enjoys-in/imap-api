@@ -8,7 +8,7 @@ export interface FileUploadOptions {
 export interface FileHandler extends UploadedFile {
 	name: string;
 	/** A function to move the file elsewhere on your server */
-	mv(path: string, callback: (err: any) => void): void;
+	mv(path: string, callback: (err: unknown) => void): void;
 	mv(path: string): Promise<void>;
 	/** Encoding type of the file */
 	encoding: string;

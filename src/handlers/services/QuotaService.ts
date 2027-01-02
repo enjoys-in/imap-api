@@ -1,7 +1,7 @@
 import { imapCache } from "../cache/ImapCacheService";
 import { CapabilityNotSupportedError } from "./CapabilityManager";
 import type { ImapService } from "./ImapService";
-import { mailboxStorageService } from "./MailboxStorageService";
+import { type RawQuota, mailboxStorageService } from "./MailboxStorageService";
 
 const QUOTA_DB_FRESH_MS = 5 * 60 * 1000;
 const COUNTS_FRESH_MS = 30 * 1000;
@@ -67,7 +67,10 @@ export class QuotaService {
 
 		return {
 			storage: null,
-			messages: { used: await this.accountMessageCount(connectionId), limit: null },
+			messages: {
+				used: await this.accountMessageCount(connectionId),
+				limit: null,
+			},
 			mailbox,
 			updatedAt: null,
 			...counts,
@@ -110,7 +113,7 @@ export class QuotaService {
 		connectionId: number,
 		mailbox: string,
 	): Promise<ClientQuota | null> {
-		let live: any;
+		let live: RawQuota | false;
 		try {
 			live = await imap.getQuota(mailbox);
 		} catch (error) {

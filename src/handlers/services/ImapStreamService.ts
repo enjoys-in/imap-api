@@ -2,9 +2,9 @@ import { Logging } from "@/logs";
 import type { Request, Response } from "express";
 import { formatImapError } from "../helpers/error.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
-import type { ImapService } from "./ImapService";
 import { folderWatcher } from "./FolderWatcher";
 import { imapEventHub } from "./ImapEventHub";
+import type { ImapService } from "./ImapService";
 import { ImapStreamEvent } from "./ImapStreamEvent";
 import { messageSyncService } from "./MessageSyncService";
 import { streamPresence } from "./StreamPresence";
@@ -28,7 +28,8 @@ export class ImapStreamService {
 	 */
 	async streamEvents(req: Request, res: Response): Promise<void> {
 		const userEmail = req.user?.email as string;
-		const userMid = req.user?.uid || (req.user as any)?.mid;
+		const userMid =
+			req.user?.uid || (req.user as { mid?: string } | undefined)?.mid;
 
 		res.setHeader("Content-Type", "text/event-stream");
 		res.setHeader("Cache-Control", "no-cache");
@@ -38,7 +39,7 @@ export class ImapStreamService {
 		// EventSource reconnect delay; the browser's default is about 3 s.
 		res.write(`retry: ${STREAM_RETRY_MS}\n\n`);
 
-		const sendEvent = (event: ImapStreamEvent | string, data: any) => {
+		const sendEvent = (event: ImapStreamEvent | string, data: unknown) => {
 			if (!res.writableEnded) {
 				res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 			}

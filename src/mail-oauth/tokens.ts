@@ -2,7 +2,11 @@ import { ImapUsersEmailConnectionEntity } from "@/factory/entities/imap.entity";
 import { InjectRepository } from "@/factory/typeorm";
 import { Logging } from "@/logs";
 import { encryptSecret } from "@/utils/helpers/security";
-import { type ProviderTokens, mailOAuthProvider, requestTokens } from "./providers";
+import {
+	type ProviderTokens,
+	mailOAuthProvider,
+	requestTokens,
+} from "./providers";
 
 const accounts = InjectRepository(ImapUsersEmailConnectionEntity);
 
@@ -31,7 +35,10 @@ async function refresh(accountId: number): Promise<string> {
 		throw new Error("This account does not sign in with OAuth");
 	}
 	const expiresAt = account.oauth_expires_at?.getTime() ?? 0;
-	if (account.oauth_access_token && expiresAt - Date.now() > REFRESH_MARGIN_MS) {
+	if (
+		account.oauth_access_token &&
+		expiresAt - Date.now() > REFRESH_MARGIN_MS
+	) {
 		return account.oauth_access_token;
 	}
 
@@ -44,7 +51,9 @@ async function refresh(accountId: number): Promise<string> {
 		);
 	}
 	if (!account.oauth_refresh_token) {
-		throw new Error(`Sign in with ${provider.label} again to reconnect this mailbox`);
+		throw new Error(
+			`Sign in with ${provider.label} again to reconnect this mailbox`,
+		);
 	}
 
 	try {
@@ -53,10 +62,13 @@ async function refresh(accountId: number): Promise<string> {
 			refresh_token: account.oauth_refresh_token,
 			...(provider.refreshScope ? { scope: provider.refreshScope } : {}),
 		});
-		await accounts.update(account.id, { ...tokenColumns(tokens), sync_error: null as never });
+		await accounts.update(account.id, {
+			...tokenColumns(tokens),
+			sync_error: null as never,
+		});
 		return tokens.access_token;
-	} catch (error: any) {
-		if (error?.code === "invalid_grant") {
+	} catch (error) {
+		if ((error as { code?: unknown } | null)?.code === "invalid_grant") {
 			// The user revoked access or the refresh token expired: say so once.
 			await accounts
 				.update(account.id, {
@@ -64,9 +76,13 @@ async function refresh(accountId: number): Promise<string> {
 					sync_error: `${provider.label} access was revoked or expired; sign in again`,
 				})
 				.catch(() => undefined);
-			throw new Error(`Sign in with ${provider.label} again to reconnect this mailbox`);
+			throw new Error(
+				`Sign in with ${provider.label} again to reconnect this mailbox`,
+			);
 		}
-		Logging.dev(`[mail-oauth] refresh for account ${account.id} failed: ${error?.message}`);
+		Logging.dev(
+			`[mail-oauth] refresh for account ${account.id} failed: ${(error as Error | null)?.message}`,
+		);
 		throw error;
 	}
 }

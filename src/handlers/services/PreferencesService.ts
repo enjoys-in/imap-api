@@ -4,10 +4,10 @@ import { AccountPreferencesEntity } from "@/factory/entities";
 import type { Request, Response } from "express";
 import { requireIdentity } from "../helpers/mailbox.helper";
 import {
-	assertPreferencesFit,
 	InvalidPreferencesError,
-	mergePreferences,
 	type PreferenceObject,
+	assertPreferencesFit,
+	mergePreferences,
 	readPreferencePatch,
 } from "../helpers/preferences.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";

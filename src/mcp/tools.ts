@@ -1,8 +1,8 @@
 import ImapController from "@/handlers/controllers/imap.controller";
 import { imapAuthService } from "@/handlers/services/ImapAuthService";
+import { imapDraftService } from "@/handlers/services/ImapDraftService";
 import { imapEmailService } from "@/handlers/services/ImapEmailService";
 import { imapMailboxService } from "@/handlers/services/ImapMailboxService";
-import { imapDraftService } from "@/handlers/services/ImapDraftService";
 import { imapSendService } from "@/handlers/services/ImapSendService";
 import { imapThreadService } from "@/handlers/services/ImapThreadService";
 import { z } from "zod";
@@ -191,8 +191,17 @@ export const mcpTools: McpToolDefinition[] = [
 		input: {
 			folder: optionalFolder,
 			page: z.number().int().min(1).optional(),
-			limit: z.number().int().min(1).max(100).optional().describe("Threads per page, default 25."),
-			unread: z.boolean().optional().describe("Only conversations with unread mail."),
+			limit: z
+				.number()
+				.int()
+				.min(1)
+				.max(100)
+				.optional()
+				.describe("Threads per page, default 25."),
+			unread: z
+				.boolean()
+				.optional()
+				.describe("Only conversations with unread mail."),
 			includeSent: z
 				.boolean()
 				.optional()
@@ -210,9 +219,16 @@ export const mcpTools: McpToolDefinition[] = [
 		description:
 			"Returns every message of the conversation a message belongs to, oldest first, including your replies in Sent.",
 		input: {
-			uid: z.number().int().positive().describe("UID of any message in the conversation."),
+			uid: z
+				.number()
+				.int()
+				.positive()
+				.describe("UID of any message in the conversation."),
 			folder: optionalFolder,
-			includeSent: z.boolean().optional().describe("Search Sent too. Default true."),
+			includeSent: z
+				.boolean()
+				.optional()
+				.describe("Search Sent too. Default true."),
 		},
 		handler: (req, res) => imapThreadService.getThread(req, res),
 		request: ({ uid, folder, includeSent }) => ({
@@ -240,13 +256,17 @@ export const mcpTools: McpToolDefinition[] = [
 			references: z
 				.string()
 				.optional()
-				.describe("References header of the message being answered, so the reply stays in its thread."),
+				.describe(
+					"References header of the message being answered, so the reply stays in its thread.",
+				),
 			draftUid: z
 				.number()
 				.int()
 				.positive()
 				.optional()
-				.describe("UID of the draft this message was written from; removed after sending."),
+				.describe(
+					"UID of the draft this message was written from; removed after sending.",
+				),
 		},
 		handler: (req, res) => imapSendService.sendEmail(req, res),
 		request: (args) => ({ body: args }),
@@ -299,7 +319,9 @@ export const mcpTools: McpToolDefinition[] = [
 			"PERMANENTLY deletes messages from the server; they do not go to Trash and cannot be recovered. To keep them recoverable, use trash_emails instead.",
 		input: { folder, uids },
 		handler: (req, res) => imapEmailService.moveToTrash(req, res),
-		request: ({ folder, uids }) => ({ body: { folder, uids, permanent: true } }),
+		request: ({ folder, uids }) => ({
+			body: { folder, uids, permanent: true },
+		}),
 		destructive: true,
 	}),
 	defineTool({
@@ -317,7 +339,9 @@ export const mcpTools: McpToolDefinition[] = [
 		description:
 			"Saves a message in the Drafts folder without sending it. Pass replaceUid to save a new version of an existing draft. Send it later with send_email and draftUid.",
 		input: {
-			to: recipients.optional().describe("One address or a list; may be left empty in a draft."),
+			to: recipients
+				.optional()
+				.describe("One address or a list; may be left empty in a draft."),
 			cc: recipients.optional(),
 			bcc: recipients.optional(),
 			subject: z.string().optional(),

@@ -6,6 +6,18 @@ import { interval, timer } from "rxjs";
 import { LIFECYCLE_HOOKS_KEY, PUBLIC_ROUTE_KEY } from "../helpers/constants";
 import { AppEvents } from "../services/Events";
 
+/** Signature of a decorator that works on both a class and a single method. */
+type ClassOrMethodDecorator = (
+	target: object,
+	propertyKey?: string | symbol,
+	descriptor?: PropertyDescriptor,
+) => PropertyDescriptor | undefined;
+
+/** The prototype of a decorated class, whose methods get wrapped. */
+function prototypeOf(target: object): Record<string, unknown> {
+	return (target as { prototype: Record<string, unknown> }).prototype;
+}
+
 function handleAuthorization(
 	req: Request,
 	res: Response,
@@ -58,7 +70,7 @@ function handleAuthorization(
 				.json({ message: "Invalid Token", result: null, success: false });
 		}
 
-		(req as any).user = decodedToken; // Attach the decoded token to the request
+		req.user = decodedToken; // Attach the decoded token to the request
 
 		return callback(); // Proceed to the original method
 	} catch (error) {
@@ -70,47 +82,44 @@ function handleAuthorization(
 
 export function PublicRoute(): ClassDecorator & MethodDecorator {
 	return (
-		target: any,
+		target: object,
 		propertyKey?: string | symbol,
-		descriptor?: TypedPropertyDescriptor<any>,
+		descriptor?: PropertyDescriptor,
 	) => {
 		if (descriptor) {
 			// If descriptor is present, the decorator is applied to a method
-			const originalMethod = descriptor.value!;
+			const originalMethod = descriptor.value;
 
 			if (typeof originalMethod === "function") {
-				descriptor.value = function (...args: any[]) {
+				descriptor.value = function (this: unknown, ...args: unknown[]) {
 					// Bind `this` to the class instance
 					return originalMethod.apply(this, args);
 				};
 			}
 
-			Reflect.defineMetadata(PUBLIC_ROUTE_KEY, true, descriptor.value!);
+			Reflect.defineMetadata(PUBLIC_ROUTE_KEY, true, descriptor.value);
 		} else {
 			// If descriptor is not present, the decorator is applied to a class
-			const classPrototype = target.prototype;
+			const classPrototype = prototypeOf(target);
 			const methodNames = Object.getOwnPropertyNames(classPrototype).filter(
 				(name) =>
 					typeof classPrototype[name] === "function" && name !== "constructor",
 			);
 
 			// Apply the decorator to each method in the class
-			methodNames.forEach((methodName) => {
+			for (const methodName of methodNames) {
 				const originalMethod = classPrototype[methodName];
 
 				if (typeof originalMethod === "function") {
 					// Wrap the method to ensure `this` binding
-					classPrototype[methodName] = function (...args: any[]) {
+					const wrapped = function (this: unknown, ...args: unknown[]) {
 						return originalMethod.apply(this, args);
 					};
+					classPrototype[methodName] = wrapped;
 
-					Reflect.defineMetadata(
-						PUBLIC_ROUTE_KEY,
-						true,
-						classPrototype[methodName],
-					);
+					Reflect.defineMetadata(PUBLIC_ROUTE_KEY, true, wrapped);
 				}
-			});
+			}
 		}
 	};
 }
@@ -123,7 +132,11 @@ export function PublicRoute(): ClassDecorator & MethodDecorator {
  * @return {Function} - The decorator function that checks the user's roles.
  */
 export function Accessible<T = AllowedRoles[]>(allowedRoles: T) {
-	return (target: any, propertyKey: string, descriptor: PropertyDescriptor) => {
+	return (
+		target: object,
+		propertyKey: string,
+		descriptor: PropertyDescriptor,
+	) => {
 		const originalMethod = descriptor.value;
 
 		descriptor.value = function (
@@ -132,7 +145,7 @@ export function Accessible<T = AllowedRoles[]>(allowedRoles: T) {
 			next: NextFunction,
 		) {
 			try {
-				const user = (req as any).user;
+				const user = req.user;
 				if (!user) {
 					return res.status(401).json({
 						message: "User not authenticated",
@@ -140,11 +153,17 @@ export function Accessible<T = AllowedRoles[]>(allowedRoles: T) {
 						success: false,
 					});
 				}
-				const userRoles = user.role.toUpperCase() || [];
+				if (typeof user.role !== "string") {
+					// Ends in the 500 response below, as reading a missing role did before.
+					throw new TypeError("User role is missing");
+				}
+				const userRoles: string | string[] = user.role.toUpperCase() || [];
 
 				const hasRole = Array.isArray(allowedRoles)
-					? allowedRoles.some((role) => userRoles.includes(role.toUpperCase())!)
-					: userRoles.includes(allowedRoles);
+					? allowedRoles.some((role: string) =>
+							userRoles.includes(role.toUpperCase()),
+						)
+					: userRoles.includes(allowedRoles as string);
 
 				if (!hasRole) {
 					return res
@@ -168,31 +187,37 @@ export function Accessible<T = AllowedRoles[]>(allowedRoles: T) {
 
 export function isAuthorized(
 	opts: { isPublic: boolean } = { isPublic: false },
-): any {
-	return (target: any, propertyKey: string, descriptor: PropertyDescriptor) => {
+): ClassDecorator & MethodDecorator {
+	const decorator: ClassOrMethodDecorator = (
+		target,
+		propertyKey,
+		descriptor,
+	) => {
 		if (
 			typeof propertyKey === "undefined" &&
 			typeof descriptor === "undefined"
 		) {
-			const classConstructor = target;
+			const prototype = prototypeOf(target);
 
 			// Get all method names in the class prototype, excluding the constructor
-			const methodNames = Object.getOwnPropertyNames(
-				classConstructor.prototype,
-			).filter((methodName) => methodName !== "constructor");
+			const methodNames = Object.getOwnPropertyNames(prototype).filter(
+				(methodName) => methodName !== "constructor",
+			);
 
 			// Wrap all methods with the authorization middleware
 			for (const methodName of methodNames) {
-				const originalMethod = classConstructor.prototype[methodName];
+				const originalMethod = prototype[methodName];
 
 				if (typeof originalMethod === "function") {
-					classConstructor.prototype[methodName] = function (
+					prototype[methodName] = function (
+						this: unknown,
 						req: Request,
 						res: Response,
 						next: NextFunction,
+						...rest: unknown[]
 					) {
 						handleAuthorization(req, res, next, opts, () => {
-							originalMethod.call(this, arguments);
+							originalMethod.call(this, [req, res, next, ...rest]);
 						});
 					};
 				}
@@ -206,15 +231,17 @@ export function isAuthorized(
 				req: Request,
 				res: Response,
 				next: NextFunction,
+				...rest: unknown[]
 			) {
 				handleAuthorization(req, res, next, opts, () => {
-					originalMethod.call(this, arguments);
+					originalMethod.call(this, [req, res, next, ...rest]);
 				});
 			};
 
 			return descriptor;
 		}
 	};
+	return decorator as ClassDecorator & MethodDecorator;
 }
 
 /**
@@ -224,10 +251,10 @@ export function isAuthorized(
  * @return {Function} - A decorator function that wraps the original method with a setInterval.
  */
 export function HandleInterval(intervalTime: number) {
-	return (target: any, key: string, descriptor: PropertyDescriptor) => {
+	return (target: object, key: string, descriptor: PropertyDescriptor) => {
 		const originalMethod = descriptor.value;
 
-		descriptor.value = function (...args: any[]) {
+		descriptor.value = function (...args: unknown[]) {
 			const originalFunction = originalMethod.apply(this, args);
 			const intervalObservable = interval(intervalTime);
 
@@ -249,10 +276,10 @@ export function HandleInterval(intervalTime: number) {
  * @return {Function} - A decorator function that wraps the original method with a setTimeout.
  */
 export function HandleTimeout(timeout: number) {
-	return (target: any, key: string, descriptor: PropertyDescriptor) => {
+	return (target: object, key: string, descriptor: PropertyDescriptor) => {
 		const originalMethod = descriptor.value;
 
-		descriptor.value = function (...args: any[]) {
+		descriptor.value = function (...args: unknown[]) {
 			const originalFunction = originalMethod.apply(this, args);
 			const timeoutObservable = timer(timeout);
 
@@ -277,7 +304,7 @@ export function HandleTimeout(timeout: number) {
  * hook management capabilities.
  */
 export function onEnableHook() {
-	return (target: any) => {
+	return (target: object) => {
 		const existingModules =
 			Reflect.getMetadata(LIFECYCLE_HOOKS_KEY, Reflect) || [];
 		Reflect.defineMetadata(
@@ -299,7 +326,7 @@ export function onEnableHook() {
  * @return {Function} - A decorator function that registers the event listener.
  */
 // export function OnEvent(event: string, options?: { async: boolean }) {
-//     return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
+//     return function (target: object, propertyKey: string, descriptor: PropertyDescriptor) {
 //         const originalMethod = descriptor.value;
 //         AppEvents.on(event, async (message: any) => {
 //             if (options?.async) {
@@ -312,13 +339,17 @@ export function onEnableHook() {
 // }
 
 export function OnEvent(event: string, options?: { async: boolean }) {
-	return (target: any, propertyKey: string, descriptor: PropertyDescriptor) => {
+	return (
+		target: object,
+		propertyKey: string,
+		descriptor: PropertyDescriptor,
+	) => {
 		const originalMethod = descriptor.value;
 
-		descriptor.value = function (...args: any[]) {
+		descriptor.value = function (...args: unknown[]) {
 			const boundMethod = originalMethod.bind(this);
 
-			AppEvents.on(event, async (message: any) => {
+			AppEvents.on(event, async (message: unknown) => {
 				if (options?.async) {
 					await boundMethod(message);
 				} else {

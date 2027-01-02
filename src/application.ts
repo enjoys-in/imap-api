@@ -4,9 +4,9 @@ import { useHttpsRedirection } from "@/app/common/HttpsRedirection";
 import { Interceptor } from "@/app/common/Interceptors";
 import { RouteResolver } from "@/app/common/RouteResolver";
 import { Logging } from "@/logs";
-import mcpRouter from "@/mcp/router";
 import mailOAuthRouter from "@/mail-oauth/router";
 import oauthRouter from "@/mcp/oauth/router";
+import mcpRouter from "@/mcp/router";
 import { AppMiddlewares } from "@/middlewares/app.middleware";
 import AppRoutes from "@/routes/web";
 import { getSocketIo } from "@/utils/services/sockets/Sockets";
@@ -124,8 +124,8 @@ class AppServer {
 			index: false,
 			maxAge: "1d",
 			redirect: false,
-			setHeaders(res: any, path: any, stat: any) {
-				res.set("x-timestamp", Date.now());
+			setHeaders(res: express.Response) {
+				res.set("x-timestamp", String(Date.now()));
 			},
 		};
 		AppServer.App.use(
@@ -218,7 +218,7 @@ class AppServer {
 			console.log("The server is now ready and listening for connections.");
 			AppEvents.emit("start");
 		});
-		server.on("error", (err: any) => {
+		server.on("error", (err: NodeJS.ErrnoException) => {
 			AppEvents.emit("error");
 			if (err.code === "EADDRINUSE") {
 				Logging.dev(
@@ -243,8 +243,8 @@ class AppServer {
 					process.exit(1);
 				});
 			return AppServer.App;
-		} catch (error: any) {
-			Logging.dev(error.message, "error");
+		} catch (error) {
+			Logging.dev((error as Error).message, "error");
 			return AppServer.App;
 		}
 	}

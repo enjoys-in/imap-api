@@ -118,9 +118,9 @@ function pinnedRequest(
 				servername: url.hostname,
 				lookup: (_host, options, callback) => {
 					if ((options as { all?: boolean })?.all) {
-						(callback as any)(null, [pinned]);
+						callback(null, [pinned]);
 					} else {
-						(callback as any)(null, pinned.address, pinned.family);
+						callback(null, pinned.address, pinned.family);
 					}
 				},
 			},
@@ -157,6 +157,7 @@ async function pinnedFetchText(
 ): Promise<string | null> {
 	const signal = AbortSignal.timeout(timeoutMs);
 	let current = url;
+	let request = init;
 	for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
 		const parsed = new URL(current);
 		if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
@@ -172,7 +173,7 @@ async function pinnedFetchText(
 		if (!pinned) {
 			return null;
 		}
-		const res = await pinnedRequest(parsed, init, pinned, signal);
+		const res = await pinnedRequest(parsed, request, pinned, signal);
 		const status = res.statusCode ?? 0;
 		if (status >= 300 && status < 400) {
 			const location = res.headers.location;
@@ -180,7 +181,7 @@ async function pinnedFetchText(
 			if (!location) return null;
 			current = new URL(location, parsed).toString();
 			// A redirected POST is not replayed; autodiscover answers are GETs anyway.
-			init = { ...init, method: "GET", body: undefined };
+			request = { ...request, method: "GET", body: undefined };
 			continue;
 		}
 		if (status < 200 || status >= 300) {

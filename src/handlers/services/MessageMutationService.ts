@@ -118,7 +118,10 @@ export class MessageMutationService {
 		}
 
 		const flagged: { uid: number; flags: string[] }[] = [];
-		if (source?.flagged?.length && source.flagged.length <= FLAG_REFRESH_LIMIT) {
+		if (
+			source?.flagged?.length &&
+			source.flagged.length <= FLAG_REFRESH_LIMIT
+		) {
 			const row = await mailboxStorageService.getMailboxByPath(
 				connectionId,
 				source.path,
@@ -144,8 +147,10 @@ export class MessageMutationService {
 					path,
 					await messageSyncService.syncMailbox(imap, connectionId, path, true),
 				);
-			} catch (error: any) {
-				Logging.error(`Sync after ${change.reason} failed for ${path}: ${error?.message}`);
+			} catch (error) {
+				Logging.error(
+					`Sync after ${change.reason} failed for ${path}: ${error instanceof Error ? error.message : String(error)}`,
+				);
 			}
 		}
 
@@ -211,7 +216,10 @@ export class MessageMutationService {
 						removed,
 					});
 				}
-			} else if (removed.length > PER_MESSAGE_EVENT_LIMIT || reason === "empty") {
+			} else if (
+				removed.length > PER_MESSAGE_EVENT_LIMIT ||
+				reason === "empty"
+			) {
 				imapEventHub.publish(userEmail, "mailbox:expunge", {
 					...totals,
 					vanished: false,

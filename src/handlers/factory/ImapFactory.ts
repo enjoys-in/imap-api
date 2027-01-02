@@ -2,6 +2,7 @@ import type { ImapConfig } from "@/utils/interfaces/imap.interface";
 import type { CapabilityManager } from "../services/CapabilityManager";
 import { ImapService, folderResultKey } from "../services/ImapService";
 
+// biome-ignore lint/complexity/noStaticOnlyClass: ImapFactory.* is called across the services; it owns the shared connection registry
 export class ImapFactory {
 	private static instances: Map<string, ImapService> = new Map();
 
@@ -51,7 +52,7 @@ export class ImapFactory {
 	}
 
 	static async firstTimeSetup(config: ImapConfig, mid?: number | string) {
-		const emails: any = {};
+		const emails: Record<string, unknown> = {};
 		const service = ImapFactory.getOrCreate(config.imap_username, config, mid);
 		if (!service.isConnected()) {
 			await service.authenticate();

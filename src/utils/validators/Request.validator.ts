@@ -24,6 +24,7 @@ export const UserReqValidator = {
 
 // IMAP list wildcards (* and %) and control characters are never valid in a
 // folder name we create or rename to.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point; they are rejected in folder names.
 const FORBIDDEN_MAILBOX_CHARS = /[*%\u0000-\u001f\u007f]/;
 const isInbox = (value: unknown) =>
 	typeof value === "string" && value.trim().toUpperCase() === "INBOX";
@@ -81,14 +82,12 @@ export const validateMailboxOperation = [
 			.equals("rename"),
 		// If type is rename, targetMailbox must be present and a string
 		[
-			mailboxName("targetMailbox", "targetMailbox").custom(
-				(value: string) => {
-					if (isInbox(value)) {
-						throw new Error("Cannot rename a folder to INBOX");
-					}
-					return true;
-				},
-			),
+			mailboxName("targetMailbox", "targetMailbox").custom((value: string) => {
+				if (isInbox(value)) {
+					throw new Error("Cannot rename a folder to INBOX");
+				}
+				return true;
+			}),
 		],
 	]),
 ];

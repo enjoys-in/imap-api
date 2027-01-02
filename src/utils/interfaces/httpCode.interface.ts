@@ -85,7 +85,7 @@ export enum HttpStatusCode {
 export interface HttpExceptionParams {
 	name: keyof HttpStatusCodes;
 	message: string;
-	stack?: string | any;
+	stack?: unknown;
 }
 export type HttpStatusCodes = {
 	FOUND: 302;

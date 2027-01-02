@@ -2,15 +2,15 @@ import { UserSettingsEntity } from "@/factory/entities";
 import { InjectRepository } from "@/factory/typeorm";
 import type { Request, Response } from "express";
 import {
-	cleanInboxTabSettings,
 	type InboxTabSettings,
+	cleanInboxTabSettings,
 } from "../helpers/inboxTabs.helper";
 import { requireIdentity } from "../helpers/mailbox.helper";
 import { sendError, sendSuccess } from "../helpers/response.helper";
 import { folderWatcher } from "./FolderWatcher";
 import { SYNC_SECTION, syncFrequencyStore } from "./SyncFrequencyStore";
-import { isFilterSection } from "./mailFilters/FilterSettingsStore";
 import { filterSettingsService } from "./mailFilters/FilterSettingsService";
+import { isFilterSection } from "./mailFilters/FilterSettingsStore";
 
 /**
  * Web app settings kept per account so they follow the user across devices.
@@ -21,7 +21,10 @@ import { filterSettingsService } from "./mailFilters/FilterSettingsService";
 const INBOX_TABS_SECTION = "inbox-tabs";
 
 type FieldType = "string" | "boolean" | "number";
-type Shape = Record<string, { type: FieldType; max?: number; oneOf?: string[] }>;
+type Shape = Record<
+	string,
+	{ type: FieldType; max?: number; oneOf?: string[] }
+>;
 
 const SHAPES: Record<"general" | "mail", Shape> = {
 	general: {
@@ -104,10 +107,10 @@ export class UserSettingsService {
 		section: string,
 		data: Record<string, unknown> | unknown[] | InboxTabSettings,
 	) {
-		await this.repo.upsert({ connection_id: connectionId, section, data: data as never }, [
-			"connection_id",
-			"section",
-		]);
+		await this.repo.upsert(
+			{ connection_id: connectionId, section, data: data as never },
+			["connection_id", "section"],
+		);
 	}
 
 	/** GET /settings/:section */
@@ -123,7 +126,10 @@ export class UserSettingsService {
 				return sendSuccess(res, await syncFrequencyStore.load(connectionId));
 			}
 			if (section === INBOX_TABS_SECTION) {
-				return sendSuccess(res, (await this.read(connectionId, section)) ?? null);
+				return sendSuccess(
+					res,
+					(await this.read(connectionId, section)) ?? null,
+				);
 			}
 			if (section !== "general" && section !== "mail") {
 				return sendError(res, "Unknown settings section", undefined, 404);
@@ -163,7 +169,11 @@ export class UserSettingsService {
 					: (((await this.read(connectionId, section)) ?? {}) as object);
 			const next = { ...base, ...changes };
 			await this.write(connectionId, section, next);
-			return sendSuccess(res, { ...DEFAULTS[section], ...next }, "Settings saved");
+			return sendSuccess(
+				res,
+				{ ...DEFAULTS[section], ...next },
+				"Settings saved",
+			);
 		} catch (error) {
 			return sendError(res, error);
 		}

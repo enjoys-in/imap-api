@@ -8,9 +8,9 @@ const url = __CONFIG__.APP.APP_URL;
 const WINDOWS_PLATFORM = "win32";
 const MAC_PLATFORM = "darwin";
 
-let command;
-export class Platform {
-	static LaunchWindow(): void {
+let command: string;
+export const Platform = {
+	LaunchWindow(): void {
 		Logging.dev(`Main Instance ${process.pid} is running`);
 		if (osPlatform === WINDOWS_PLATFORM) {
 			command = `start microsoft-edge:${url}`;
@@ -20,5 +20,5 @@ export class Platform {
 			command = `google-chrome --no-sandbox ${url}`;
 		}
 		// exec(command);
-	}
-}
+	},
+};

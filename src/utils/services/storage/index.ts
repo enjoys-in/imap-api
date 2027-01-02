@@ -33,8 +33,8 @@ export class Storage {
 							.trim();
 						filetack[fieldName].mv(
 							`${path.join(uploadDirPath, renameFile)}`,
-							async (err: any) => {
-								if (err) throw new Error(err);
+							async (err: unknown) => {
+								if (err) throw new Error(String(err));
 								const id = helpers.Md5Checksum(Date.now().toString());
 								const key = helpers.SimpleHash();
 								const extenstion = filetack[fieldName].name.split(".")[1];
@@ -56,12 +56,15 @@ export class Storage {
 							"1 or more files found for upload. but allowed only 1",
 						);
 					}
-					const singleFiletack = req.files[fieldName!] as FileHandler;
+					if (!fieldName) {
+						throw new Error("fieldName is required for a single file upload");
+					}
+					const singleFiletack = req.files[fieldName] as FileHandler;
 					const renameFile = singleFiletack.name.replace(/\s+/g, "").trim();
 					singleFiletack.mv(
 						`${path.join(uploadDirPath, renameFile)}`,
-						async (err: any) => {
-							if (err) throw new Error(err);
+						async (err: unknown) => {
+							if (err) throw new Error(String(err));
 							const id = helpers.Md5Checksum(Date.now().toString());
 							const key = helpers.SimpleHash();
 							const extenstion = singleFiletack.name.split(".")[1];
@@ -72,10 +75,10 @@ export class Storage {
 						},
 					);
 				}
-			} catch (error: any) {
+			} catch (error) {
 				return res.json({
 					success: false,
-					message: error.message,
+					message: (error as Error).message,
 					result: null,
 				});
 			}
@@ -85,18 +88,18 @@ export class Storage {
 	async DownloadFile(req: Request, res: Response) {
 		try {
 			const DownloadPath = path.join(process.cwd(), "public", "uploads");
-			res.download(DownloadPath, (error: any) => {
-				if (error) throw new Error(error);
+			res.download(DownloadPath, (error) => {
+				if (error) throw new Error(String(error));
 			});
 			return res.json({
 				success: true,
 				message: "DownloadFile",
 				result: null,
 			});
-		} catch (error: any) {
+		} catch (error) {
 			return res.json({
 				success: false,
-				message: `Unable to Download File : ${error.message}`,
+				message: `Unable to Download File : ${(error as Error).message}`,
 				result: null,
 			});
 		}

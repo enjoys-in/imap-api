@@ -44,7 +44,11 @@ export class ImapDraftService {
 	/** PUT /drafts/:uid: save a new version and remove the old one. */
 	async updateDraft(req: Request, res: Response) {
 		try {
-			return sendSuccess(res, await this.store(req, draftUidParam(req)), "Draft saved");
+			return sendSuccess(
+				res,
+				await this.store(req, draftUidParam(req)),
+				"Draft saved",
+			);
 		} catch (error) {
 			return sendError(res, error, "Failed to save draft");
 		}

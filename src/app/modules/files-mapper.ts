@@ -5,38 +5,39 @@ import type { Type } from "@/utils/types";
 import { globSync } from "glob";
 
 type T = "controller" | "entity" | "service" | "middleware" | "migrations";
-export class FilesMapper {
-	private static extractExports(importedModule: any): any[] {
-		return Object.values(importedModule).filter(
-			(exp) => typeof exp === "function",
-		);
-	}
+type ModuleExports = Record<string, unknown>;
 
-	private static async getFilesRecursively(
-		directory: string,
-	): Promise<string[]> {
-		const entries = await fs.promises.readdir(directory, {
-			withFileTypes: true,
-		});
-		const files = entries.map((entry) => {
-			const res = path.resolve(directory, entry.name);
-			return entry.isDirectory()
-				? FilesMapper.getFilesRecursively(res)
-				: Promise.resolve(res);
-		});
-		return Array.prototype.concat(...(await Promise.all(files)));
-	}
+function extractExports(importedModule: ModuleExports): Type[] {
+	return Object.values(importedModule).filter(
+		(exp): exp is Type => typeof exp === "function",
+	);
+}
+
+async function getFilesRecursively(directory: string): Promise<string[]> {
+	const entries = await fs.promises.readdir(directory, {
+		withFileTypes: true,
+	});
+	const files = entries.map((entry) => {
+		const res = path.resolve(directory, entry.name);
+		return entry.isDirectory()
+			? getFilesRecursively(res)
+			: Promise.resolve(res);
+	});
+	return Array.prototype.concat(...(await Promise.all(files)));
+}
+
+export const FilesMapper = {
 	/**
 	 * Asynchronously imports modules from the given path.
 	 *
 	 * @param {string} path - The path to the modules to import. Can contain glob patterns  ./src/*.{ts,js} .
-	 * @return {Promise<any[]>} A promise that resolves to an array of imported modules.
+	 * @return {Promise<Type[]>} A promise that resolves to an array of imported modules.
 	 */
-	static async _importModules(path: string): Promise<any[]> {
+	async _importModules(path: string): Promise<Type[]> {
 		const files = path.includes("*")
 			? globSync(path)
-			: await FilesMapper.getFilesRecursively(path);
-		const modules: any[] = [];
+			: await getFilesRecursively(path);
+		const modules: Type[] = [];
 		for (const file of files) {
 			if (
 				file.endsWith(".ts") ||
@@ -47,29 +48,28 @@ export class FilesMapper {
 			) {
 				try {
 					const moduleUrl = pathToFileURL(file).href;
-					const importedModule = await import(moduleUrl);
-					modules.push(...FilesMapper.extractExports(importedModule));
+					const importedModule: ModuleExports = await import(moduleUrl);
+					modules.push(...extractExports(importedModule));
 				} catch (error) {
 					console.error(`Failed to import module: ${file}`, error);
 				}
 			}
 		}
 		return modules;
-	}
+	},
 
 	/**
 	 * A funtion to import modules only from directories
 	 *
 	 * @param {string} pathName - path to the file
 	 * @param {"default" | "special"} [type="default"] - description of parameter
-	 * @return {Type[] | any} description of return value
+	 * @return {Type[] | undefined} description of return value
 	 */
-	static forRoot<K>(
+	forRoot<K>(
 		pathName: string,
 		type: "default" | "special" = "default",
-	): Type[] | any {
+	): Type[] | undefined {
 		const __workingDir = path.join(process.cwd(), pathName);
-		let modules: any = [];
 		const result = fs
 			.readdirSync(__workingDir)
 			.filter((file) => file.startsWith("index") === false)
@@ -83,32 +83,33 @@ export class FilesMapper {
 			);
 
 		if (type === "default") {
-			modules = result.map(
-				(file) => require(`${__workingDir}/${file}`).default as any,
+			return result.map(
+				(file) => require(`${__workingDir}/${file}`).default as Type,
 			);
-			return modules;
 		}
 
 		if (type === "special") {
-			result.forEach((file) => {
-				const module = require(`${__workingDir}/${file}`) as any;
+			const modules: Type[] = [];
+			for (const file of result) {
+				const module: ModuleExports = require(`${__workingDir}/${file}`);
 				for (const key in module) {
 					// Check if the key is a function
-					if (typeof module[key] === "function") {
-						modules.push(module[key]);
+					const value = module[key];
+					if (typeof value === "function") {
+						modules.push(value as Type);
 					}
 				}
-			});
+			}
 			return modules;
 		}
-	}
+	},
 	/**
 	 * A funtion to import modules like "controller" | "entity" | "service" | "middleware" | "migrations"
 	 *
 	 * @param {string} pathName - path to modules
-	 * @return {Type[] | any} description of return value
+	 * @return {Type[]} description of return value
 	 */
-	static forFeature<K>(pathName: string): Type[] | any {
+	forFeature<K>(pathName: string): Type[] {
 		const __workingDir = path.join(process.cwd(), pathName);
 		return fs
 			.readdirSync(__workingDir)
@@ -121,6 +122,6 @@ export class FilesMapper {
 			.filter(
 				(file) => file.indexOf(".spec") === -1 && file.indexOf(".test") === -1,
 			)
-			.map((file) => require(`${__workingDir}/${file}`).default as any);
-	}
-}
+			.map((file) => require(`${__workingDir}/${file}`).default as Type);
+	},
+};

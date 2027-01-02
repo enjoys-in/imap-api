@@ -1,7 +1,7 @@
 import { HttpException } from "@enjoys/exception";
 import { type Options, rateLimit } from "express-rate-limit";
 function ThrottleException(
-	message: Record<string, any> = {
+	message: object = {
 		path: "/",
 		info: "Request Throttled",
 		solution: "Try Again after time",
@@ -15,12 +15,18 @@ function ThrottleException(
 }
 // Interface for rate limit options
 type RateLimitOptions = Omit<Partial<Options>, "handler">;
-export function UseLimiter(limit?: number | "noLimit", timeout = 0): Function {
-	return (target: any, key: any, descriptor: PropertyDescriptor) => {
-		if (limit === "noLimit") limit = 60;
-		if (timeout === 0) timeout = 1;
+export function UseLimiter(
+	limit?: number | "noLimit",
+	timeout = 0,
+): MethodDecorator {
+	return (
+		target: object,
+		key: string | symbol,
+		descriptor: PropertyDescriptor,
+	) => {
+		const windowMinutes = timeout === 0 ? 1 : timeout;
 		const options = {
-			windowMs: timeout * 60 * 1000, // 15 minutes
+			windowMs: windowMinutes * 60 * 1000, // 15 minutes
 			max: 5, // Limit each IP to 100 requests per `window` (here, per 15 minutes)
 			// standardHeaders: 'draft-7', // draft-6: RateLimit-* headers; draft-7: combined RateLimit header
 			// legacyHeaders: false, // X-RateLimit-* headers

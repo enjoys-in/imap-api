@@ -4,11 +4,10 @@ import { imapCache } from "../cache/ImapCacheService";
 import { formatImapError } from "../helpers/error.helper";
 import { getFolderSpecial } from "../helpers/folder.helper";
 import { getAuthenticatedImapService } from "../helpers/session.helper";
-import { type CountedFolder, folderDiffers } from "./folderDiff";
+import { ImapCapability } from "./CapabilityManager";
 import { imapEventHub } from "./ImapEventHub";
 import type { FolderStatus, ImapService } from "./ImapService";
 import { ImapStreamEvent } from "./ImapStreamEvent";
-import { ImapCapability } from "./CapabilityManager";
 import { mailboxStorageService } from "./MailboxStorageService";
 import { messageMutationService } from "./MessageMutationService";
 import { messageSyncService } from "./MessageSyncService";
@@ -20,6 +19,7 @@ import {
 } from "./StreamPresence";
 import { announceSync } from "./SyncAnnouncer";
 import { syncFrequencyStore } from "./SyncFrequencyStore";
+import { type CountedFolder, folderDiffers } from "./folderDiff";
 import type { NotifyEvent } from "./imapNotify";
 import { watchConfig } from "./watchConfig";
 
@@ -393,7 +393,9 @@ export class FolderWatcher {
 			watch.failures = 0;
 		} catch (error) {
 			if (watch.failures === 0) {
-				Logging.dev(`[FolderWatcher] ${watch.email}: ${formatImapError(error)}`);
+				Logging.dev(
+					`[FolderWatcher] ${watch.email}: ${formatImapError(error)}`,
+				);
 			}
 			watch.failures++;
 			// Keep what NOTIFY reported, so the retry still checks it.
@@ -615,7 +617,11 @@ export class FolderWatcher {
 		isNew: boolean,
 	) {
 		const { email, connectionId } = watch;
-		const delta = await messageSyncService.syncMailbox(imap, connectionId, path);
+		const delta = await messageSyncService.syncMailbox(
+			imap,
+			connectionId,
+			path,
+		);
 
 		const publish = this.publish(watch);
 		const announced = await announceSync(
